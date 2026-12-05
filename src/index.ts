@@ -5,6 +5,7 @@ export {
   SessionExpiredError,
   RoleNotHeldError,
   ServicePrincipalNotFoundError,
+  UserNotFoundError,
   InvalidInputError,
 } from './errors.js';
 
@@ -17,6 +18,7 @@ export type {
   SessionIdentity,
   ScopeHook,
   SessionAuth,
+  UserAuth,
   CreateSessionInput,
   GeoLocation,
   UserByCommunicationMethod,
@@ -37,6 +39,8 @@ export { getUserRoleNames } from './get-user-role-names.js';
 export { withSession } from './with-session.js';
 // Background service context — for workers/Lambdas with no user session.
 export { withServiceContext } from './with-service-context.js';
+// Background work acting as a person — for jobs a user started, with no session.
+export { withUser } from './with-user.js';
 
 // The transaction primitive now lives in @smplcty/db; re-exported for
 // convenience so consumers don't need a direct import for the common case.

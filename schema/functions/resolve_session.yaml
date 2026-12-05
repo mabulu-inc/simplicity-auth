@@ -17,8 +17,9 @@ set:
 #   privileges   — always-on capability flags (is_privilege = true)
 #
 # Soft-delete aware: a soft-deleted session, communication method, or user
-# is treated as non-existent (excluded), and soft-deleted role assignments /
-# roles are dropped from the aggregates.
+# is treated as non-existent (excluded). The role aggregates come from
+# resolve_user, so a session's user is resolved exactly as withUser resolves
+# one.
 #
 # Returns zero rows when no live session matches the hash (withSession maps
 # that to SessionNotFound). Returns one row with empty arrays when the
@@ -40,26 +41,10 @@ body: |
         AND s.deleted_at IS NULL
         AND ucm.deleted_at IS NULL
         AND u.deleted_at IS NULL
-    ),
-    role_data AS (
-      SELECT DISTINCT r.name::text AS name, r.is_default, r.is_privilege
-      FROM found_session fs
-      JOIN user_roles ur ON ur.user_id = fs.user_id AND ur.deleted_at IS NULL
-      JOIN roles r ON r.role_id = ur.role_id AND r.deleted_at IS NULL
     )
-    SELECT
-      fs.user_id,
-      fs.expires_at,
-      COALESCE(
-        (SELECT array_agg(rd.name ORDER BY rd.name) FROM role_data rd WHERE NOT rd.is_privilege),
-        '{}'::text[]
-      ),
-      (SELECT rd.name FROM role_data rd WHERE NOT rd.is_privilege AND rd.is_default ORDER BY rd.name LIMIT 1),
-      COALESCE(
-        (SELECT array_agg(rd.name ORDER BY rd.name) FROM role_data rd WHERE rd.is_privilege),
-        '{}'::text[]
-      )
-    FROM found_session fs;
+    SELECT fs.user_id, fs.expires_at, ru.roles, ru.default_role, ru.privileges
+    FROM found_session fs
+    CROSS JOIN LATERAL resolve_user(fs.user_id) ru;
   END;
 comment: >
   SECURITY DEFINER pure resolver for sessions — bypasses RLS on auth

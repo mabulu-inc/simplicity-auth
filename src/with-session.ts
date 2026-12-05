@@ -1,9 +1,10 @@
 import type { Pool, PoolClient } from 'pg';
 import { withTransaction } from '@smplcty/db';
-import { RoleNotHeldError, SessionExpiredError, SessionNotFoundError } from './errors.js';
+import { SessionExpiredError, SessionNotFoundError } from './errors.js';
 import { hashId } from './internal/hash-id.js';
 import { hashToken } from './internal/hash-token.js';
 import { noopLogger } from './internal/noop-logger.js';
+import { selectActiveRole } from './internal/select-active-role.js';
 import { setIdentityContext } from './set-helpers.js';
 import type { SessionAuth, SessionContext, WithSessionOptions } from './types.js';
 
@@ -94,25 +95,12 @@ export async function withSession<TRole extends string = string, T = unknown>(
       throw new SessionExpiredError(row.expiresAt);
     }
 
-    // Active-role selection happens here, not in the resolver.
     let activeRole: TRole | null;
-    if (auth.roleName !== undefined) {
-      if (!row.roles.includes(auth.roleName)) {
-        log.warn({ session: fingerprint, userId: row.userId, requestedRole: auth.roleName }, 'role not held');
-        throw new RoleNotHeldError(auth.roleName);
-      }
-      activeRole = auth.roleName;
-    } else if (row.roles.length === 1) {
-      // A single role is unambiguous — it's the active role whether or not it
-      // is flagged default. `roles` is distinct by name (resolve_session), so
-      // the same role held across several tenants still counts as one: an admin
-      // who only holds `security`, in any number of tenants, gets it
-      // auto-selected without having to request it.
-      activeRole = row.roles[0] as TRole;
-    } else {
-      // Two or more distinct roles (e.g. different roles in different tenants):
-      // genuinely ambiguous, so fall back to the default role, else none.
-      activeRole = (row.defaultRole as TRole | null) ?? null;
+    try {
+      activeRole = selectActiveRole(row.roles, row.defaultRole, auth.roleName);
+    } catch (err) {
+      log.warn({ session: fingerprint, userId: row.userId, requestedRole: auth.roleName }, 'role not held');
+      throw err;
     }
 
     const ctx: SessionContext<TRole> = {

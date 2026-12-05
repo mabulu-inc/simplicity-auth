@@ -133,6 +133,25 @@ await withServiceContext(pool, 'transform-worker', async (client) => {
 });
 ```
 
+## Background work as a person — `withUser`
+
+A job a person started (an export, a send) should see exactly what that person sees, but a job has no session, and storing the user's token would keep a credential that expires under it. Queue the user's id instead and run the job as them:
+
+```ts
+import { withUser } from '@smplcty/auth';
+
+await withUser(
+  pool,
+  { userId: job.userId },
+  async (client, ctx) => {
+    return client.query('SELECT * FROM widgets'); // under RLS, as the user
+  },
+  { scope: flatTenantScope() },
+);
+```
+
+It reads the roles and privileges the user holds when the job runs, picks the active role as `withSession` does, and sets the same identity GUCs (`app.session_id` is `user:<id>`). A user deactivated since the job was queued gets `UserNotFoundError`; a role removed since is simply not held. Service principals are refused: use `withServiceContext` for those.
+
 ## Low-level usage — `withTransaction` + identity setters
 
 For migrating existing code, tests, or unusual cases. `withTransaction` is re-exported from `@smplcty/db`.

@@ -68,6 +68,21 @@ export class ServicePrincipalNotFoundError extends AuthError {
 }
 
 /**
+ * Thrown when `withUser` finds no live human user with the given id: the id
+ * matches nobody, the user is soft-deleted, or it names a service principal.
+ */
+export class UserNotFoundError extends AuthError {
+  override readonly name = 'UserNotFoundError';
+  override readonly code = 'USER_NOT_FOUND' as const;
+  readonly userId: number;
+
+  constructor(userId: number, message?: string) {
+    super(message ?? `No active user with id: ${userId}`);
+    this.userId = userId;
+  }
+}
+
+/**
  * Thrown when a function input fails validation (empty string, wrong type,
  * etc.) before the library will hit the database.
  */

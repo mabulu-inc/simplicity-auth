@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `withUser(pool, { userId }, fn)` runs background work as a person, with no
+  session: a job a user started sees exactly what they would see, from the roles
+  they hold when it runs. A deactivated user is refused with
+  `UserNotFoundError`, and a removed role takes its access with it. The job
+  keeps only the user's id, never a token.
+- `resolve_user(user_id)`, the definer resolver behind it. `resolve_session` now
+  reads its roles from it, so a session's user and a job's user resolve the same
+  way.
+
 ## [12.4.0] - 2026-11-21
 
 ### Added

@@ -172,3 +172,16 @@ export interface SessionAuth<TRole extends string = string> {
    *  user's default role (or none, if the user holds only privileges). */
   roleName?: TRole;
 }
+
+/**
+ * Who a background job acts as, passed to `withUser`.
+ *
+ * @typeParam TRole - String literal union of role names valid in your
+ *   application. Defaults to `string`.
+ */
+export interface UserAuth<TRole extends string = string> {
+  /** The user the job acts as (`users.user_id`). */
+  userId: number;
+  /** The mode/persona role to activate, chosen as `withSession` chooses one. */
+  roleName?: TRole;
+}

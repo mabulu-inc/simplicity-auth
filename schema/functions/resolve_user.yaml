@@ -1,0 +1,55 @@
+name: resolve_user
+language: plpgsql
+volatility: stable
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+# A PURE resolver. Given a user id, it returns the roles and privileges that
+# live human user holds right now: the same aggregates resolve_session returns
+# for a session's user, which it reads from here. Validates nothing else; role
+# selection lives in TS.
+#
+#   roles        — selectable mode/persona roles (is_privilege = false)
+#   default_role — the first is_default role, or NULL if the user has none
+#   privileges   — always-on capability flags (is_privilege = true)
+#
+# Returns zero rows for a soft-deleted user, a service principal, or an id
+# that matches nobody (withUser maps that to UserNotFound). Soft-deleted role
+# assignments and roles are dropped from the aggregates.
+returns: TABLE(roles text[], default_role text, privileges text[])
+args:
+  - name: p_user_id
+    type: bigint
+body: |
+  BEGIN
+    RETURN QUERY
+    WITH found_user AS (
+      SELECT u.user_id
+      FROM users u
+      WHERE u.user_id = p_user_id
+        AND u.kind = 'human'
+        AND u.deleted_at IS NULL
+    ),
+    role_data AS (
+      SELECT DISTINCT r.name::text AS name, r.is_default, r.is_privilege
+      FROM found_user fu
+      JOIN user_roles ur ON ur.user_id = fu.user_id AND ur.deleted_at IS NULL
+      JOIN roles r ON r.role_id = ur.role_id AND r.deleted_at IS NULL
+    )
+    SELECT
+      COALESCE(
+        (SELECT array_agg(rd.name ORDER BY rd.name) FROM role_data rd WHERE NOT rd.is_privilege),
+        '{}'::text[]
+      ),
+      (SELECT rd.name FROM role_data rd WHERE NOT rd.is_privilege AND rd.is_default ORDER BY rd.name LIMIT 1),
+      COALESCE(
+        (SELECT array_agg(rd.name ORDER BY rd.name) FROM role_data rd WHERE rd.is_privilege),
+        '{}'::text[]
+      )
+    FROM found_user fu;
+  END;
+comment: >
+  SECURITY DEFINER pure resolver for a user's current roles and privileges —
+  bypasses RLS on user_roles/roles so app_rls can read them before any actor
+  GUC is set. Returns aggregate role info only (no PII). Used by withUser for
+  background work acting as a person, and by resolve_session.
