@@ -7,7 +7,8 @@ const SELECT_SESSION = `
     ucm.user_id    AS "userId",
     s.created_at   AS "createdAt",
     s.expires_at   AS "expiresAt",
-    s.last_seen_at AS "lastSeenAt"
+    s.last_seen_at AS "lastSeenAt",
+    s.view_user_id AS "viewUserId"
   FROM sessions s
   JOIN user_communication_methods ucm
     ON ucm.user_communication_method_id = s.user_communication_method_id
@@ -54,5 +55,5 @@ export async function validateSession(db: Queryable, token: string): Promise<Ses
   }
 
   // bigint user_id arrives from pg as a string; the contract is `number`.
-  return { ...row, userId: Number(row.userId) };
+  return { ...row, userId: Number(row.userId), viewUserId: row.viewUserId === null ? null : Number(row.viewUserId) };
 }

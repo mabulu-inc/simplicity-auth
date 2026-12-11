@@ -39,6 +39,9 @@ export interface SessionInfo {
   readonly expiresAt: Date;
   /** Last recorded activity (`touchSession`), or null if never touched. */
   readonly lastSeenAt: Date | null;
+  /** The user this session views as (`auth_start_view`), or null outside a view.
+   *  `userId` stays the session's owner. */
+  readonly viewUserId: number | null;
 }
 
 /**

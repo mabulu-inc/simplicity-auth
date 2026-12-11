@@ -170,7 +170,7 @@ A view grants nothing its viewer lacks:
 - **`auth_start_view` refuses** (SQLSTATE `42501`) a view from inside a view, of yourself, of a tenant the viewer cannot reach, of a user with no role there, and of a global user by a viewer who is not global.
 - **A view lapses** once its owner no longer reaches the tenant, or the viewed user is deactivated: the session resolves as its owner again. Signing out or revoking the session ends it with the session.
 
-`ctx.viewerId` and `ctx.viewTenantId` say a request is a view; both are `null` otherwise. Who may start a view is the app's decision, and so is keeping a view from writing.
+`ctx.viewerId` and `ctx.viewTenantId` say a request is a view; both are `null` otherwise. Before any transaction, `validateSession` reports the same as `viewUserId`. Who may start a view is the app's decision, and so is keeping a view from writing.
 
 ## Low-level usage — `withTransaction` + identity setters
 
@@ -220,7 +220,7 @@ A fresh opaque token (256 bits) is generated server-side; **only its SHA-256 has
 
 ### `validateSession`
 
-For authorizers / "is this token alive?" checks. Returns `SessionInfo` (`{ userId, createdAt, expiresAt, lastSeenAt }`) or throws. Sets no GUCs.
+For authorizers / "is this token alive?" checks. Returns `SessionInfo` (`{ userId, createdAt, expiresAt, lastSeenAt, viewUserId }`) or throws. Sets no GUCs. `userId` is always the session's owner; `viewUserId` is the user the session views as, or `null` outside a view.
 
 ```ts
 try {

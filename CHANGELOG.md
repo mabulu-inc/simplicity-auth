@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `validateSession` returns `viewUserId`: the user a session views as, or null
+  outside a view. An app can tell a view from its owner before it opens a
+  transaction, for instance to refuse a write up front.
+
 ## [12.6.0] - 2026-12-11
 
 ### Added

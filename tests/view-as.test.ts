@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
-import { createSession, withSession } from '../src/index.js';
+import { createSession, validateSession, withSession } from '../src/index.js';
 import { startTestDb, type TestDb } from './helpers/test-db.js';
 
 let db: TestDb;
@@ -203,6 +203,22 @@ describe('starting a view', () => {
     const token = await tokenFor(globalSecurity.ucm);
     await startView(token, globexOnly.userId, globex);
     expect(await visibleTenants(token)).toEqual([globex]);
+  });
+});
+
+describe('validateSession says whether a session is viewing', () => {
+  it('names the viewed user during a view, and nobody once it ends', async () => {
+    const token = await tokenFor(settingsAcme.ucm);
+    expect(await validateSession(db.pool, token)).toMatchObject({ userId: settingsAcme.userId, viewUserId: null });
+
+    await startView(token, twoTenantAdmin.userId, acme);
+    expect(await validateSession(db.pool, token)).toMatchObject({
+      userId: settingsAcme.userId,
+      viewUserId: twoTenantAdmin.userId,
+    });
+
+    await endView(token);
+    expect(await validateSession(db.pool, token)).toMatchObject({ viewUserId: null });
   });
 });
 
