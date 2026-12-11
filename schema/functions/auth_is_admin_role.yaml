@@ -1,0 +1,13 @@
+name: auth_is_admin_role
+language: sql
+volatility: immutable
+parallel: safe
+returns: boolean
+args:
+  - name: role_name
+    type: text
+body: |
+  SELECT role_name IN ('settings', 'security');
+comment: >
+  True for the administrative roles a view never grants unless the viewer holds
+  them in the pinned tenant too.

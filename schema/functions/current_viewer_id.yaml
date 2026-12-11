@@ -1,0 +1,11 @@
+name: current_viewer_id
+language: sql
+volatility: stable
+parallel: restricted
+returns: bigint
+args: []
+body: |
+  SELECT NULLIF(current_setting('app.viewer_id', true), '')::bigint;
+comment: >
+  The user viewing as current_user_id() (from the app.viewer_id GUC), or NULL
+  when the session is not a view.

@@ -41,7 +41,12 @@ policies:
     to: app_rls
     permissive: true
     using: |-
-      user_roles.user_id = current_user_id()
+      (user_roles.user_id = current_user_id()
+       AND (current_view_tenant_id() IS NULL
+            OR (COALESCE(user_roles.tenant_id, current_view_tenant_id()) = current_view_tenant_id()
+                AND auth_has_role(
+                  (SELECT r.name FROM roles r WHERE r.role_id = user_roles.role_id),
+                  current_view_tenant_id()))))
       OR auth_has_role('security', user_roles.tenant_id)
   - name: user_roles_insert
     for: INSERT

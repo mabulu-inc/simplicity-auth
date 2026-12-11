@@ -67,6 +67,8 @@ export async function withUser<TRole extends string = string, T = unknown>(
       activeRole: selectActiveRole(row.roles, row.defaultRole, auth.roleName),
       roles: row.roles as TRole[],
       privileges: row.privileges,
+      viewerId: null,
+      viewTenantId: null,
     };
 
     await setIdentityContext(client, {

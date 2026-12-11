@@ -14,15 +14,20 @@ args:
   - name: target_tenant_id
     type: bigint
 body: |
+  DECLARE
+    v_tenant bigint := current_view_tenant_id();
   BEGIN
-    RETURN current_user_id() IS NOT NULL AND EXISTS (
-      SELECT 1
-      FROM user_roles ur
-      WHERE ur.user_id = current_user_id()
-        AND ur.deleted_at IS NULL
-        AND (ur.tenant_id IS NULL OR ur.tenant_id = target_tenant_id)
-    );
+    RETURN current_user_id() IS NOT NULL
+      AND (v_tenant IS NULL OR target_tenant_id = v_tenant)
+      AND EXISTS (
+        SELECT 1
+        FROM user_roles ur
+        WHERE ur.user_id = current_user_id()
+          AND ur.deleted_at IS NULL
+          AND (ur.tenant_id IS NULL OR ur.tenant_id = target_tenant_id)
+      );
   END;
 comment: >
-  True if the current actor holds any role reaching target_tenant_id. SECURITY
-  DEFINER so RLS policies can call it without recursing on user_roles.
+  True if the current actor holds any role reaching target_tenant_id; in a view,
+  only the pinned tenant can answer true. SECURITY DEFINER so RLS policies can
+  call it without recursing on user_roles.

@@ -81,6 +81,8 @@ describe('withUser', () => {
       activeRole: 'user',
       roles: ['user'],
       privileges: ['can_export'],
+      viewerId: null,
+      viewTenantId: null,
     });
   });
 

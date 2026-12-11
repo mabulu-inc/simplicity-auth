@@ -17,12 +17,16 @@ const SET_CONFIG = 'SELECT set_config($1, $2, true)';
  * - `app.session_id`  — the session hash, for correlation/audit.
  * - `app.active_role` — the chosen mode/persona role for the request.
  * - `app.privileges`  — comma-separated privilege names the user holds.
+ * - `app.viewer_id`, `app.view_tenant_id` — set only in a view: who is viewing
+ *   as `app.actor_id`, and the one tenant the view is pinned to.
  */
 export const IDENTITY_GUC = {
   actorId: 'app.actor_id',
   sessionId: 'app.session_id',
   activeRole: 'app.active_role',
   privileges: 'app.privileges',
+  viewerId: 'app.viewer_id',
+  viewTenantId: 'app.view_tenant_id',
 } as const;
 
 /**
@@ -99,7 +103,7 @@ export async function setPrivileges(client: PoolClient, privileges: readonly str
 }
 
 /**
- * Set all four identity GUCs in one call.
+ * Set the identity GUCs in one call, and the view GUCs when the session is a view.
  *
  * **Contract:** `client` must be inside an open transaction.
  */
@@ -110,10 +114,16 @@ export async function setIdentityContext(
     sessionId: string;
     activeRole: string | null;
     privileges: readonly string[];
+    viewerId?: number | null;
+    viewTenantId?: number | null;
   },
 ): Promise<void> {
   await setActorId(client, context.actorId);
   await setSessionId(client, context.sessionId);
   await setActiveRole(client, context.activeRole);
   await setPrivileges(client, context.privileges);
+  if (context.viewerId != null && context.viewTenantId != null) {
+    await client.query(SET_CONFIG, [IDENTITY_GUC.viewerId, String(context.viewerId)]);
+    await client.query(SET_CONFIG, [IDENTITY_GUC.viewTenantId, String(context.viewTenantId)]);
+  }
 }

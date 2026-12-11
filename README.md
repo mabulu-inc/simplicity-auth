@@ -22,6 +22,8 @@ Every request sets four **identity GUCs** on its transaction-bound connection, t
 | `app.active_role` | the chosen mode/persona role for the request                         |
 | `app.privileges`  | comma-separated capability flags the user holds                      |
 
+A session that is [viewing as another user](#view-as--an-admin-sees-the-app-as-someone-else) also sets `app.viewer_id` and `app.view_tenant_id`.
+
 Intra-tenant **scope** GUCs (tenant ids, region/plant, visible reps, …) are **not** in this contract — they're app-owned, set by a scope hook you supply (or a provided preset).
 
 ## Install
@@ -151,6 +153,24 @@ await withUser(
 ```
 
 It reads the roles and privileges the user holds when the job runs, picks the active role as `withSession` does, and sets the same identity GUCs (`app.session_id` is `user:<id>`). A user deactivated since the job was queued gets `UserNotFoundError`; a role removed since is simply not held. Service principals are refused: use `withServiceContext` for those.
+
+## View as — an admin sees the app as someone else
+
+A session can view as another user: every request on it then reads as that user, so the app shows their menu and their data. It stays the same session and the same token, and ending the view returns it to its owner.
+
+```ts
+await withSession(pool, { token }, (c) => c.query('SELECT auth_start_view($1, $2)', [userId, tenantId]));
+await withSession(pool, { token }, (c) => c.query('SELECT auth_end_view()'));
+```
+
+A view grants nothing its viewer lacks:
+
+- **It is pinned to one tenant**, `tenantId`. `auth_all_tenants()` is false, and `auth_tenant_ids()`, `auth_in_tenant()` and `auth_has_role()` answer for that tenant only, though the viewed user reaches more. The viewed user's own `user_roles` rows outside it are hidden.
+- **An admin role (`settings`, `security`) counts only if the viewer holds it in that tenant too**, in `auth_has_role()`, the `user_roles` policy and `ctx.roles`.
+- **`auth_start_view` refuses** (SQLSTATE `42501`) a view from inside a view, of yourself, of a tenant the viewer cannot reach, of a user with no role there, and of a global user by a viewer who is not global.
+- **A view lapses** once its owner no longer reaches the tenant, or the viewed user is deactivated: the session resolves as its owner again. Signing out or revoking the session ends it with the session.
+
+`ctx.viewerId` and `ctx.viewTenantId` say a request is a view; both are `null` otherwise. Who may start a view is the app's decision, and so is keeping a view from writing.
 
 ## Low-level usage — `withTransaction` + identity setters
 
@@ -595,10 +615,10 @@ Every table carries the `soft_delete` mixin (`deleted_at`). The library **honors
 
 ### Functions the library calls
 
-| Function                | Role                                                                                                                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `resolve_session(hash)` | SECURITY DEFINER **pure resolver** → `{ user_id, expires_at, roles[], default_role, privileges[] }`; validates nothing (validation/role-selection live in `withSession`) |
-| `current_user_id()`     | reads `app.actor_id` — the join key app RLS/scope functions should use                                                                                                   |
+| Function                | Role                                                                                                                                                                                                                                    |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resolve_session(hash)` | SECURITY DEFINER **pure resolver** → `{ user_id, expires_at, roles[], default_role, privileges[], viewer_id, view_tenant_id }`; resolves a view to the viewed user; validates nothing (validation/role-selection live in `withSession`) |
+| `current_user_id()`     | reads `app.actor_id` — the join key app RLS/scope functions should use                                                                                                                                                                  |
 
 ## Security model
 

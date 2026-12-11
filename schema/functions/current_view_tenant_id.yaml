@@ -1,0 +1,11 @@
+name: current_view_tenant_id
+language: sql
+volatility: stable
+parallel: restricted
+returns: bigint
+args: []
+body: |
+  SELECT NULLIF(current_setting('app.view_tenant_id', true), '')::bigint;
+comment: >
+  The one tenant a view is pinned to (from the app.view_tenant_id GUC), or NULL
+  when the session is not a view.

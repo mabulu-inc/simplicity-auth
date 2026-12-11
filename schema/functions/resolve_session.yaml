@@ -24,15 +24,19 @@ set:
 # Returns zero rows when no live session matches the hash (withSession maps
 # that to SessionNotFound). Returns one row with empty arrays when the
 # session exists but the user holds no roles.
-returns: TABLE(user_id bigint, expires_at timestamptz, roles text[], default_role text, privileges text[])
+returns: TABLE(user_id bigint, expires_at timestamptz, roles text[], default_role text, privileges text[], viewer_id bigint, view_tenant_id bigint)
 args:
   - name: p_token_hash
     type: text
+# A view resolves to the viewed user, pinned to one tenant, holding only the
+# roles they hold there, less any admin role the viewer does not also hold
+# there. It lapses (the owner resolves as themselves) once the owner no longer
+# reaches the pinned tenant or the viewed user is gone.
 body: |
   BEGIN
     RETURN QUERY
     WITH found_session AS (
-      SELECT s.expires_at, ucm.user_id
+      SELECT s.expires_at, ucm.user_id AS owner_id, s.view_user_id, s.view_tenant_id
       FROM sessions s
       JOIN user_communication_methods ucm
         ON ucm.user_communication_method_id = s.user_communication_method_id
@@ -41,14 +45,47 @@ body: |
         AND s.deleted_at IS NULL
         AND ucm.deleted_at IS NULL
         AND u.deleted_at IS NULL
+    ),
+    resolved AS (
+      SELECT fs.*,
+        fs.view_user_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM user_roles ur
+            WHERE ur.user_id = fs.owner_id
+              AND ur.deleted_at IS NULL
+              AND (ur.tenant_id IS NULL OR ur.tenant_id = fs.view_tenant_id))
+          AND EXISTS (
+            SELECT 1 FROM users v
+            WHERE v.user_id = fs.view_user_id AND v.kind = 'human' AND v.deleted_at IS NULL)
+          AS viewing
+      FROM found_session fs
+    ),
+    view_roles AS (
+      SELECT DISTINCT r.name::text AS name, r.is_default, r.is_privilege
+      FROM resolved rs
+      JOIN user_roles ur ON ur.user_id = rs.view_user_id AND ur.deleted_at IS NULL
+      JOIN roles r ON r.role_id = ur.role_id AND r.deleted_at IS NULL
+      WHERE rs.viewing
+        AND (ur.tenant_id IS NULL OR ur.tenant_id = rs.view_tenant_id)
+        AND (NOT auth_is_admin_role(r.name)
+             OR auth_user_has_role(rs.owner_id, r.name, rs.view_tenant_id))
     )
-    SELECT fs.user_id, fs.expires_at, ru.roles, ru.default_role, ru.privileges
-    FROM found_session fs
-    CROSS JOIN LATERAL resolve_user(fs.user_id) ru;
+    SELECT rs.view_user_id, rs.expires_at,
+      COALESCE((SELECT array_agg(vr.name ORDER BY vr.name) FROM view_roles vr WHERE NOT vr.is_privilege), '{}'::text[]),
+      (SELECT vr.name FROM view_roles vr WHERE NOT vr.is_privilege AND vr.is_default ORDER BY vr.name LIMIT 1),
+      COALESCE((SELECT array_agg(vr.name ORDER BY vr.name) FROM view_roles vr WHERE vr.is_privilege), '{}'::text[]),
+      rs.owner_id, rs.view_tenant_id
+    FROM resolved rs
+    WHERE rs.viewing
+    UNION ALL
+    SELECT rs.owner_id, rs.expires_at, ru.roles, ru.default_role, ru.privileges, NULL::bigint, NULL::bigint
+    FROM resolved rs
+    CROSS JOIN LATERAL resolve_user(rs.owner_id) ru
+    WHERE NOT rs.viewing;
   END;
 comment: >
   SECURITY DEFINER pure resolver for sessions — bypasses RLS on auth
   tables so app_rls can read session → user → roles without GUCs set
-  first. Returns aggregate role/privilege info only (no raw PII); does
+  first, resolving a view to the viewed user (see the body). Returns aggregate role/privilege info only (no raw PII); does
   no validation (expiry, revocation, and role selection live in
   withSession).

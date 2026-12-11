@@ -65,6 +65,12 @@ export interface SessionContext<TRole extends string = string> {
   /** All privileges (always-on capability flags) the user holds.
    *  Exported as `app.privileges`. */
   readonly privileges: readonly string[];
+  /** In a view, the session's owner, who is viewing as `userId`; otherwise null.
+   *  Exported as `app.viewer_id`. */
+  readonly viewerId: number | null;
+  /** In a view, the one tenant it is pinned to; otherwise null.
+   *  Exported as `app.view_tenant_id`. */
+  readonly viewTenantId: number | null;
 }
 
 /**

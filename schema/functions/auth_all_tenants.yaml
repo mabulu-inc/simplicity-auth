@@ -17,6 +17,9 @@ returns: boolean
 args: []
 body: |
   BEGIN
+    IF current_view_tenant_id() IS NOT NULL THEN
+      RETURN false;
+    END IF;
     RETURN EXISTS (
       SELECT 1
       FROM user_roles ur
@@ -26,6 +29,7 @@ body: |
     );
   END;
 comment: >
-  True if the current actor holds any live wildcard (all-tenants) role. The
+  True if the current actor holds any live wildcard (all-tenants) role; always
+  false in a view, which is pinned to one tenant. The
   all-access companion to auth_tenant_ids. SECURITY DEFINER so RLS policies can
   use it without recursing on user_roles.

@@ -44,3 +44,20 @@ columns:
     type: text
   - name: longitude
     type: text
+  - name: view_user_id
+    type: bigint
+    comment: The user this session views as; NULL when the session is its owner's own.
+    references:
+      table: users
+      column: user_id
+  - name: view_tenant_id
+    type: bigint
+    comment: The one tenant a view is pinned to.
+    references:
+      table: tenants
+      column: tenant_id
+  - name: view_started_at
+    type: timestamptz
+checks:
+  - name: sessions_view_complete
+    expression: '(view_user_id IS NULL) = (view_tenant_id IS NULL) AND (view_user_id IS NULL) = (view_started_at IS NULL)'

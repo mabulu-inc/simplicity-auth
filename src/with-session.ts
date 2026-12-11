@@ -21,7 +21,9 @@ const RESOLVE_SESSION = `
     expires_at   AS "expiresAt",
     roles        AS "roles",
     default_role AS "defaultRole",
-    privileges   AS "privileges"
+    privileges   AS "privileges",
+    viewer_id      AS "viewerId",
+    view_tenant_id AS "viewTenantId"
   FROM resolve_session($1)
 `;
 
@@ -31,6 +33,8 @@ interface ResolvedRow {
   roles: string[];
   defaultRole: string | null;
   privileges: string[];
+  viewerId: string | null;
+  viewTenantId: string | null;
 }
 
 /**
@@ -109,6 +113,8 @@ export async function withSession<TRole extends string = string, T = unknown>(
       activeRole,
       roles: row.roles as TRole[],
       privileges: row.privileges,
+      viewerId: row.viewerId === null ? null : Number(row.viewerId),
+      viewTenantId: row.viewTenantId === null ? null : Number(row.viewTenantId),
     };
 
     await setIdentityContext(client, {
@@ -116,6 +122,8 @@ export async function withSession<TRole extends string = string, T = unknown>(
       sessionId: tokenHash,
       activeRole: ctx.activeRole,
       privileges: ctx.privileges,
+      viewerId: ctx.viewerId,
+      viewTenantId: ctx.viewTenantId,
     });
 
     // App-owned intra-tenant scope. No-op when omitted.

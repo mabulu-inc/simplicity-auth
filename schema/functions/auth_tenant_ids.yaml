@@ -35,10 +35,21 @@ body: |
       FROM user_roles ur
       WHERE ur.user_id = current_user_id()
         AND ur.deleted_at IS NULL
-        AND ur.tenant_id IS NOT NULL;
+        AND ur.tenant_id IS NOT NULL
+        AND (current_view_tenant_id() IS NULL OR ur.tenant_id = current_view_tenant_id())
+      UNION
+      SELECT current_view_tenant_id()
+      WHERE current_view_tenant_id() IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM user_roles ur
+          WHERE ur.user_id = current_user_id()
+            AND ur.deleted_at IS NULL
+            AND ur.tenant_id IS NULL
+        );
   END;
 comment: >
   The set of tenant ids the current actor holds a live, tenant-scoped role in
-  (wildcard grants excluded — see auth_all_tenants). SECURITY DEFINER so RLS
+  (wildcard grants excluded — see auth_all_tenants). In a view, only the pinned
+  tenant, which a wildcard grant also reaches. SECURITY DEFINER so RLS
   policies can use it in an uncorrelated subquery — resolved once per query, not
   per row — without recursing on user_roles.

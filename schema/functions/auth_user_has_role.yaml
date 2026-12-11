@@ -1,0 +1,32 @@
+name: auth_user_has_role
+language: plpgsql
+volatility: stable
+parallel: restricted
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: boolean
+args:
+  - name: p_user_id
+    type: bigint
+  - name: role_name
+    type: text
+  - name: target_tenant_id
+    type: bigint
+body: |
+  BEGIN
+    RETURN p_user_id IS NOT NULL AND EXISTS (
+      SELECT 1
+      FROM user_roles ur
+      JOIN roles r ON r.role_id = ur.role_id AND r.deleted_at IS NULL
+      WHERE ur.user_id = p_user_id
+        AND ur.deleted_at IS NULL
+        AND r.name = role_name
+        AND (ur.tenant_id IS NULL OR ur.tenant_id = target_tenant_id)
+    );
+  END;
+comment: >
+  True if p_user_id holds role_name over target_tenant_id (a wildcard user_role
+  reaches any tenant; a NULL target requires a wildcard assignment). The
+  per-user form auth_has_role and resolve_session apply to the actor and the
+  viewer.

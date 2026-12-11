@@ -1,0 +1,59 @@
+name: auth_start_view
+language: plpgsql
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: void
+args:
+  - name: p_user_id
+    type: bigint
+  - name: p_tenant_id
+    type: bigint
+body: |
+  BEGIN
+    IF current_user_id() IS NULL OR current_viewer_id() IS NOT NULL THEN
+      RAISE EXCEPTION 'auth_start_view: only a session viewing as its own user can start a view'
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF p_user_id = current_user_id() THEN
+      RAISE EXCEPTION 'auth_start_view: cannot view as yourself'
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF NOT auth_in_tenant(p_tenant_id) THEN
+      RAISE EXCEPTION 'auth_start_view: no access to tenant %', p_tenant_id
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF NOT EXISTS (
+      SELECT 1
+      FROM users u
+      JOIN user_roles ur ON ur.user_id = u.user_id AND ur.deleted_at IS NULL
+      WHERE u.user_id = p_user_id
+        AND u.kind = 'human'
+        AND u.deleted_at IS NULL
+        AND (ur.tenant_id IS NULL OR ur.tenant_id = p_tenant_id)
+    ) THEN
+      RAISE EXCEPTION 'auth_start_view: user % holds no role in tenant %', p_user_id, p_tenant_id
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF NOT auth_all_tenants() AND EXISTS (
+      SELECT 1 FROM user_roles ur
+      WHERE ur.user_id = p_user_id AND ur.deleted_at IS NULL AND ur.tenant_id IS NULL
+    ) THEN
+      RAISE EXCEPTION 'auth_start_view: only a global user can view as a global user'
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    UPDATE sessions
+       SET view_user_id = p_user_id, view_tenant_id = p_tenant_id, view_started_at = now()
+     WHERE session_id = current_setting('app.session_id', true)
+       AND deleted_at IS NULL;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'auth_start_view: no session to start a view on'
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+  END;
+comment: >
+  Turns the current session into a view: it then reads as p_user_id, pinned to
+  p_tenant_id. Refuses a view from inside a view, of yourself, of a tenant the
+  actor cannot reach, of a user holding no role there, and of a global user by a
+  viewer who is not global. Deciding who may view at all is the app's call.

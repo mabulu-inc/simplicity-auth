@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **View as.** An admin's session can view as another user with
+  `auth_start_view(user_id, tenant_id)` and return with `auth_end_view()`, on the
+  same token. The view reads as that user, so the app shows their menu and data,
+  but it grants nothing the viewer lacks: it is pinned to one tenant, an admin
+  role (`settings`, `security`) counts only when the viewer holds it there too,
+  and a viewer who is not global cannot view a global user. `ctx.viewerId` and
+  `ctx.viewTenantId` say a request is a view.
+
 ## [12.5.0] - 2026-12-05
 
 ### Added

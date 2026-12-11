@@ -1,0 +1,17 @@
+name: auth_end_view
+language: plpgsql
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: void
+args: []
+body: |
+  BEGIN
+    UPDATE sessions
+       SET view_user_id = NULL, view_tenant_id = NULL, view_started_at = NULL
+     WHERE session_id = current_setting('app.session_id', true)
+       AND deleted_at IS NULL;
+  END;
+comment: >
+  Returns the current session to its owner. A no-op on a session that is not a
+  view.
