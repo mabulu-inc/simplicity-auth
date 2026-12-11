@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.7.0] - 2026-12-11
+
 ### Added
 
 - `validateSession` returns `viewUserId`: the user a session views as, or null
@@ -888,7 +890,8 @@ Baseline release. Notes for this and earlier versions are on the
 [GitHub releases page](https://github.com/mabulu-inc/simplicity-auth/releases);
 the Keep a Changelog history starts from the next release.
 
-[Unreleased]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.6.0...HEAD
+[Unreleased]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.7.0...HEAD
+[12.7.0]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.6.0...v12.7.0
 [12.6.0]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.5.0...v12.6.0
 [12.5.0]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.4.0...v12.5.0
 [12.4.0]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.3.0...v12.4.0
