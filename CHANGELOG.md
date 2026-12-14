@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.8.0] - 2026-12-14
+
 ### Added
 
 - SCIM 2.0 provisioning, in the new `@smplcty/auth/scim` entry point. A tenant's
@@ -923,7 +925,8 @@ Baseline release. Notes for this and earlier versions are on the
 [GitHub releases page](https://github.com/mabulu-inc/simplicity-auth/releases);
 the Keep a Changelog history starts from the next release.
 
-[Unreleased]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.7.1...HEAD
+[Unreleased]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.8.0...HEAD
+[12.8.0]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.7.1...v12.8.0
 [12.7.1]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.7.0...v12.7.1
 [12.7.0]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.6.0...v12.7.0
 [12.6.0]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.5.0...v12.6.0
