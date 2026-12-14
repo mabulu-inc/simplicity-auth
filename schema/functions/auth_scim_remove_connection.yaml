@@ -11,6 +11,7 @@ body: |
   DECLARE
     v_tenant_id    bigint;
     v_principal_id bigint;
+    v_restore      bigint[];
   BEGIN
     IF current_user_id() IS NULL THEN
       RAISE EXCEPTION 'auth_scim_remove_connection: no authenticated actor (app.actor_id is unset)';
@@ -26,6 +27,17 @@ body: |
         USING ERRCODE = 'insufficient_privilege';
     END IF;
 
+    -- Someone it turned off whose account is off keeps their access here, as an
+    -- ordinary deactivated person an admin can turn back on; someone with access
+    -- elsewhere stays without it here. Restored once the links end, which the
+    -- auth_scim_guard_user_role trigger reads.
+    SELECT coalesce(array_agg(ur.user_role_id), '{}') INTO v_restore
+    FROM scim_user_links l
+    JOIN users u ON u.user_id = l.user_id AND u.deleted_at IS NOT NULL
+    JOIN user_roles ur ON ur.user_role_id = ANY (l.withdrawn_user_role_ids)
+      AND ur.user_id = l.user_id AND ur.tenant_id = v_tenant_id AND ur.deleted_at IS NOT NULL
+    WHERE l.scim_connection_id = p_connection_id AND l.deleted_at IS NULL AND l.deactivated_at IS NOT NULL;
+
     -- People are left as they are, and unmanaged: nobody is deactivated.
     UPDATE scim_group_members m SET deleted_at = now()
     FROM scim_groups g
@@ -36,6 +48,7 @@ body: |
     WHERE scim_connection_id = p_connection_id AND deleted_at IS NULL;
     UPDATE scim_user_links SET deleted_at = now()
     WHERE scim_connection_id = p_connection_id AND deleted_at IS NULL;
+    UPDATE user_roles SET deleted_at = NULL WHERE user_role_id = ANY (v_restore);
     UPDATE scim_tokens SET deleted_at = now()
     WHERE scim_connection_id = p_connection_id AND deleted_at IS NULL;
     UPDATE user_roles SET deleted_at = now()

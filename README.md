@@ -378,8 +378,9 @@ Full reference: **[HTTP transport](https://mabulu-inc.github.io/simplicity-auth/
 ## SCIM provisioning — `@smplcty/auth/scim`
 
 A tenant's identity provider can create, update and deactivate its people, and
-push its groups, over SCIM 2.0. Deactivating someone at the IdP ends their
-account **and every open session** at the next sync. The library stores groups
+push its groups, over SCIM 2.0. Deactivating someone at the IdP takes away
+their access in that tenant **and ends every open session** at the next sync; the
+account itself is deactivated only when they have no access left anywhere. The library stores groups
 but grants no access of its own: the app's provider decides what a person gets.
 
 ```ts

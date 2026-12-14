@@ -72,6 +72,14 @@ const provider: ScimProvider = {
 
   // A security admin removed the connection: decide what its groups' access becomes.
   async connectionRemoved({ db, tenantId, groups }) {},
+
+  // Optional. Runs first in every write's transaction, before the library locks anything:
+  // take here any lock your own access writes take first, so both keep one lock order.
+  async writeStarted({ db, tenantId }) {},
+
+  // Optional. A person the connection had turned off is back, with the access it withdrew.
+  // Group changes for them were not passed on meanwhile, so bring group access up to date.
+  async userReactivated({ db, tenantId, userId }) {},
 };
 ```
 
@@ -122,12 +130,23 @@ one person off without waiting for the IdP.
   is `404`. An address held by someone it cannot see is `409 uniqueness`, without
   saying who.
 - **The first write to a person claims them.** Matching by filter does not. That
-  is how people who existed before SCIM get adopted.
-- **Deactivation is account-wide** and ends every session in the same
-  transaction. Reactivation restores the account as it was, access included.
-- **`DELETE` means the identity is gone:** deactivated, sessions ended, addresses
-  at the connection's domains retired, no longer managed. Afterwards the id is
-  `404`, and the address can be provisioned again as a new person.
+  is how people who existed before SCIM get adopted. A create whose addresses
+  already belong to one person it could adopt adopts that person instead; addresses
+  that belong to two people are `409 uniqueness`.
+- **Turning someone off applies to the connection's tenant only.** `active: false`
+  withdraws their roles in that tenant and ends every session. The account is
+  deactivated too only when no role is left anywhere, so access another tenant
+  gave stays. Turning them back on restores exactly the roles withdrawn. While a
+  person is off, the database refuses any role for them in that tenant, and
+  `membershipChanged` never names them. Removing the connection leaves someone it turned
+  off without access in its tenant if they have access elsewhere; if that was
+  their only access, their roles there come back and their account stays
+  deactivated, so an admin can turn them back on by hand.
+- **`DELETE` means the identity is gone from the tenant:** roles there withdrawn
+  for good, sessions ended, addresses at the connection's domains retired, no
+  longer managed; the account is deactivated only if no role is left anywhere.
+  Afterwards the id is `404`, and the address can be provisioned again as a new
+  person.
 - **Leaving an attribute out never removes it or deactivates.** Sending one
   replaces what the client sent before.
 
@@ -145,8 +164,10 @@ people.
 - Both `PUT` and `PATCH` are supported on both resources: Entra updates only by
   `PATCH`, and an Okta integration-wizard app only by `PUT`. Entra's requests are
   accepted with or without its `aadOptscim062020` flag.
-- Filters: `eq` on `userName` and `externalId` (Users) and `displayName` and
-  `externalId` (Groups), alone or joined by `and`. Anything else is
+- Filters: `eq` on `userName`, `externalId`, `emails.value` and
+  `emails[type eq "work"].value` (Users) and `displayName` and `externalId`
+  (Groups), alone or joined by `and`. `userName` and the `emails` forms match any
+  of a person's email addresses. Anything else is
   `400 invalidFilter`. A lookup that matches nothing is `200` with an empty list.
 - Paging: `startIndex` and `count`, at most `maxPageSize` (default 100) a page,
   in a stable order.

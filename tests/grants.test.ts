@@ -40,7 +40,9 @@ const EXPECTED: Record<string, { rls: string[]; privileged: string[] }> = {
   // app_rls never reads token_hash, and nobody gets a table-level privilege.
   scim_connections: { rls: ['SELECT'], privileged: ['SELECT'] },
   scim_tokens: { rls: [], privileged: [] },
-  scim_user_links: { rls: ['SELECT', 'UPDATE'], privileged: ['SELECT', 'UPDATE'] },
+  // Links: UPDATE on the IdP's own columns only. Who is turned off, and which
+  // roles that withdrew, are written only by auth_scim_set_active, which trusts them.
+  scim_user_links: { rls: ['SELECT'], privileged: ['SELECT'] },
   scim_groups: { rls: ['SELECT', 'INSERT', 'UPDATE'], privileged: ['SELECT', 'INSERT', 'UPDATE'] },
   scim_group_members: { rls: ['SELECT', 'INSERT', 'UPDATE'], privileged: ['SELECT', 'INSERT', 'UPDATE'] },
 };

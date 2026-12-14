@@ -59,3 +59,11 @@ policies:
     permissive: true
     using: auth_has_role('security', user_roles.tenant_id)
     check: auth_has_role('security', user_roles.tenant_id)
+# Nothing gives a person access in a tenant whose SCIM connection turned them
+# off. See auth_scim_guard_user_role.
+triggers:
+  - name: 20_auth_scim_guard_user_role
+    timing: BEFORE
+    events: [INSERT, UPDATE]
+    function: auth_scim_guard_user_role
+    for_each: ROW

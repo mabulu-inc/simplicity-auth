@@ -12,10 +12,14 @@ table: scim_user_links
 mixins: [audit, soft_delete]
 # Grants. Links are created only by auth_scim_claim_user (SECURITY DEFINER),
 # which enforces "at most one connection"; the connection updates and ends its
-# own links under RLS.
+# own links under RLS. deactivated_at and withdrawn_user_role_ids are written
+# only by auth_scim_set_active, which trusts them.
 grants:
   - to: app_rls
-    privileges: [SELECT, UPDATE]
+    privileges: [SELECT]
+  - to: app_rls
+    privileges: [UPDATE]
+    columns: [external_id, attributes, deleted_at, updated_at, updated_by]
 columns:
   - name: scim_user_link_id
     type: bigserial
@@ -40,6 +44,15 @@ columns:
     type: jsonb
     nullable: false
     default: "'{}'::jsonb"
+  # When the connection turned the person off in its tenant (SCIM active:
+  # false), and the user_roles rows that withdrew there, which turning them
+  # back on restores. See auth_scim_set_active.
+  - name: deactivated_at
+    type: timestamptz
+  - name: withdrawn_user_role_ids
+    type: bigint[]
+    nullable: false
+    default: "'{}'::bigint[]"
 indexes:
   - columns: [user_id]
     unique: true

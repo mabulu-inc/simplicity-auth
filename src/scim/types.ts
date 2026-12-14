@@ -43,6 +43,15 @@ export interface ScimProvider {
    *  the app can decide what becomes of the access its groups gave. Runs as
    *  that admin, before the groups are ended. */
   connectionRemoved(ctx: ScimConnectionContext & { groups: ScimGroupSummary[] }): void | Promise<void>;
+  /** Runs first in every write's transaction, before the library locks
+   *  anything, so the app can take the locks its own writes take first and
+   *  keep one lock order (one per tenant, say). Not called for reads. */
+  writeStarted?(ctx: ScimConnectionContext): void | Promise<void>;
+  /** The connection turned a person it had turned off back on, restoring the
+   *  access it withdrew (contract 8). While they were off, membership changes
+   *  for them were not passed on, so an app that gives access from groups
+   *  brings theirs up to date here. */
+  userReactivated?(ctx: ScimConnectionContext & { userId: number }): void | Promise<void>;
 }
 
 /** A request the SCIM endpoint refused, after its token was resolved. */

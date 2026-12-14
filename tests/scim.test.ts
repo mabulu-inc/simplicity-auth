@@ -26,7 +26,8 @@ type ScimBody = any;
 type Event =
   | { type: 'created'; userId: number }
   | { type: 'membership'; groupId: number; displayName: string; added: number[]; removed: number[] }
-  | { type: 'removed'; groups: { groupId: number; displayName: string; members: number[] }[] };
+  | { type: 'removed'; groups: { groupId: number; displayName: string; members: number[] }[] }
+  | { type: 'reactivated'; userId: number };
 
 describe('SCIM provisioning', () => {
   let db: TestDb;
@@ -42,6 +43,7 @@ describe('SCIM provisioning', () => {
   const failures: ScimRequestFailure[] = [];
   let refuseCreate: string | null = null;
   let rateLimited = false;
+  let writesStarted = 0;
 
   const provider: ScimProvider = {
     async userCreated({ userId }) {
@@ -61,6 +63,12 @@ describe('SCIM provisioning', () => {
     },
     async connectionRemoved({ groups }) {
       events.push({ type: 'removed', groups });
+    },
+    async writeStarted() {
+      writesStarted += 1;
+    },
+    async userReactivated({ userId }) {
+      events.push({ type: 'reactivated', userId });
     },
   };
 
@@ -189,6 +197,7 @@ describe('SCIM provisioning', () => {
     failures.length = 0;
     refuseCreate = null;
     rateLimited = false;
+    writesStarted = 0;
   });
 
   describe('protocol', () => {
@@ -237,6 +246,34 @@ describe('SCIM provisioning', () => {
     it('ignores the query string when routing (Entra appends aadOptscim062020)', async () => {
       const res = await call('GET', '/scim/v2/Users?aadOptscim062020');
       expect(res.status).toBe(200);
+    });
+
+    it('looks people up by their work email, as Entra does when an admin matches on it', async () => {
+      const lookedUp = await makeUser('Looked Up', 'looked-up@acme.com', db.ids.tenants.acme);
+      for (const expr of [
+        'emails[type eq "work"].value eq "LOOKED-UP@acme.com"',
+        'emails.value eq "looked-up@acme.com"',
+        'urn:ietf:params:scim:schemas:core:2.0:User:emails[type eq "work"].value eq "looked-up@acme.com"',
+      ]) {
+        const res = await filterUsers(expr);
+        expect(res.status, expr).toBe(200);
+        expect(
+          res.body.Resources.map((r: { id: string }) => Number(r.id)),
+          expr,
+        ).toEqual([lookedUp]);
+      }
+      expect((await filterUsers('emails.value eq "nobody@acme.com"')).body.totalResults).toBe(0);
+    });
+
+    it('lets the app take its own locks first in every write, and not in a read', async () => {
+      await call('GET', '/scim/v2/Users');
+      expect(writesStarted).toBe(0);
+      const created = await createUser('locks-first@acme.com');
+      expect(writesStarted).toBe(1);
+      await call('PATCH', `/scim/v2/Users/${created.body.id}`, {
+        Operations: [{ op: 'replace', path: 'displayName', value: 'Locks First' }],
+      });
+      expect(writesStarted).toBe(2);
     });
 
     it('refuses a filter it does not implement with 400 invalidFilter', async () => {
@@ -427,6 +464,30 @@ describe('SCIM provisioning', () => {
       expect(events).toEqual([]);
     });
 
+    it('adopts, on create, the one person its addresses already belong to (contract 6)', async () => {
+      const existing = await makeUser('Pat Before', 'pat@acme.com', db.ids.tenants.acme);
+      events.length = 0;
+      const res = await createUser('p.before@acme.com', {
+        emails: [{ value: 'pat@acme.com', type: 'work', primary: true }],
+      });
+      expect(res.status).toBe(201);
+      expect(Number(res.body.id)).toBe(existing);
+      expect(events).toEqual([]);
+      expect(
+        (await findUserByCommunicationMethod(db.pool, { channel: 'email', code: 'p.before@acme.com' }))?.userId,
+      ).toBe(existing);
+    });
+
+    it('refuses, on create, addresses that belong to two different people (contract 6)', async () => {
+      const one = await makeUser('Twin One', 'twin1@acme.com', db.ids.tenants.acme);
+      const two = await makeUser('Twin Two', 'twin2@acme.com', db.ids.tenants.acme);
+      const res = await createUser('twin1@acme.com', { emails: [{ value: 'twin2@acme.com', type: 'work' }] });
+      expect(res.status).toBe(409);
+      expect(res.body.scimType).toBe('uniqueness');
+      expect(res.body.detail).toContain(String(one));
+      expect(res.body.detail).toContain(String(two));
+    });
+
     it('gives the IdP sole ownership of a managed name, address and active state (contract 7)', async () => {
       const res = await createUser('owned@acme.com');
       const userId = Number(res.body.id);
@@ -472,14 +533,34 @@ describe('SCIM provisioning', () => {
       expect((await call('GET', `/scim/v2/Users/${userId}`)).status).toBe(200);
     });
 
-    it('deactivates account-wide and ends every session in the same request; reactivation restores access (contract 8)', async () => {
-      const res = await createUser('leaver@acme.com');
-      const userId = Number(res.body.id);
-      // A role in another tenant too: deactivation still applies everywhere.
-      await asAppInit(
-        `INSERT INTO user_roles (user_id, role_id, tenant_id) SELECT $1, role_id, $2 FROM roles WHERE name = 'user'`,
-        [userId, db.ids.tenants.globex],
+    const grant = (userId: number, tenantId: number, role = 'user') =>
+      asAppInit(
+        `INSERT INTO user_roles (user_id, role_id, tenant_id) SELECT $1, role_id, $2 FROM roles WHERE name = $3`,
+        [userId, tenantId, role],
       );
+    const liveRoles = async (userId: number) =>
+      (
+        await asAppInit<{ tenant_id: string; name: string }>(
+          `SELECT ur.tenant_id, r.name FROM user_roles ur JOIN roles r ON r.role_id = ur.role_id
+           WHERE ur.user_id = $1 AND ur.deleted_at IS NULL ORDER BY ur.tenant_id, r.name`,
+          [userId],
+        )
+      ).map((r) => `${Number(r.tenant_id)}:${r.name}`);
+    const accountOff = async (userId: number) =>
+      (
+        await asAppInit<{ off: boolean }>(`SELECT deleted_at IS NOT NULL AS off FROM users WHERE user_id = $1`, [
+          userId,
+        ])
+      )[0]!.off;
+    const setActive = (userId: number, value: unknown) =>
+      call('PATCH', `/scim/v2/Users/${userId}`, { Operations: [{ op: 'Replace', path: 'active', value }] });
+
+    it('turns a person off in its own tenant only, ends every session, and turns them back on with exactly that access (contract 8)', async () => {
+      const { acme, globex } = db.ids.tenants;
+      const userId = Number((await createUser('leaver@acme.com')).body.id);
+      await grant(userId, acme, 'user');
+      await grant(userId, acme, 'settings');
+      await grant(userId, globex, 'user');
       const found = await findUserByCommunicationMethod(db.pool, { channel: 'email', code: 'leaver@acme.com' });
       const session = await createSession(db.pool, {
         userCommunicationMethodId: found!.userCommunicationMethodId,
@@ -488,28 +569,113 @@ describe('SCIM provisioning', () => {
       await validateSession(db.pool, session.token);
 
       // Entra without its flag: active as the string "False".
-      const off = await call('PATCH', `/scim/v2/Users/${userId}`, {
-        Operations: [{ op: 'Replace', path: 'active', value: 'False' }],
-      });
+      const off = await setActive(userId, 'False');
       expect(off.status).toBe(200);
       expect(off.body.active).toBe(false);
+      expect(await liveRoles(userId)).toEqual([`${globex}:user`]);
+      expect(await accountOff(userId)).toBe(false);
       await expect(validateSession(db.pool, session.token)).rejects.toThrow();
-      const [s] = await asAppInit<{ expired: boolean }>(
-        `SELECT expires_at <= now() AS expired FROM sessions WHERE user_communication_method_id = $1`,
-        [found!.userCommunicationMethodId],
-      );
-      expect(s!.expired).toBe(true);
-      expect(await findUserByCommunicationMethod(db.pool, { channel: 'email', code: 'leaver@acme.com' })).toBeNull();
-      // Still visible, as inactive, so the IdP can reactivate (contract 4).
+      // Still visible, as inactive, so the IdP can turn them back on (contract 4).
       expect((await filterUsers('userName eq "leaver@acme.com"')).body.Resources[0].active).toBe(false);
 
       // Entra with its flag: lowercase op, real boolean, path-less.
+      events.length = 0;
       const on = await call('PATCH', `/scim/v2/Users/${userId}`, {
         Operations: [{ op: 'replace', value: { active: true } }],
       });
       expect(on.body.active).toBe(true);
-      const roles = await asAppInit(`SELECT 1 FROM user_roles WHERE user_id = $1 AND deleted_at IS NULL`, [userId]);
-      expect(roles).toHaveLength(1);
+      expect(await liveRoles(userId)).toEqual([`${acme}:settings`, `${acme}:user`, `${globex}:user`].sort());
+      expect(events).toEqual([{ type: 'reactivated', userId }]);
+    });
+
+    it('deactivates the account when no access is left anywhere, and turning them back on restores it (contract 8)', async () => {
+      const userId = Number((await createUser('only-here@acme.com')).body.id);
+      await grant(userId, db.ids.tenants.acme);
+      await setActive(userId, false);
+      expect(await accountOff(userId)).toBe(true);
+      expect(await findUserByCommunicationMethod(db.pool, { channel: 'email', code: 'only-here@acme.com' })).toBeNull();
+      await setActive(userId, true);
+      expect(await accountOff(userId)).toBe(false);
+      expect(await liveRoles(userId)).toEqual([`${db.ids.tenants.acme}:user`]);
+    });
+
+    it('lets nothing give a person access in a tenant that turned them off (contract 8)', async () => {
+      const userId = Number((await createUser('kept-out@acme.com')).body.id);
+      await grant(userId, db.ids.tenants.acme);
+      await setActive(userId, false);
+      await expect(grant(userId, db.ids.tenants.acme)).rejects.toThrow(/turned off/);
+      await grant(userId, db.ids.tenants.globex);
+      expect(await liveRoles(userId)).toEqual([`${db.ids.tenants.globex}:user`]);
+    });
+
+    it('does not tell the app about group changes for a person turned off, and tells it when they are back (contract 8)', async () => {
+      const userId = Number((await createUser('off-member@acme.com')).body.id);
+      await setActive(userId, false);
+      events.length = 0;
+      const group = await call('POST', '/scim/v2/Groups', {
+        displayName: 'While Off',
+        members: [{ value: String(userId) }],
+      });
+      expect(group.status).toBe(201);
+      expect(events).toEqual([]);
+      await setActive(userId, true);
+      expect(events).toEqual([{ type: 'reactivated', userId }]);
+    });
+
+    it('withdraws a role being given at the moment the person is turned off, instead of missing it (contract 8)', async () => {
+      const userId = Number((await createUser('mid-grant@acme.com')).body.id);
+      await grant(userId, db.ids.tenants.acme);
+      const giving = await db.pool.connect();
+      let turningOff: Promise<unknown> | undefined;
+      try {
+        await giving.query('BEGIN');
+        await giving.query(`SELECT set_config('app.actor_id', $1, true)`, [String(db.ids.appInit)]);
+        await giving.query(
+          `INSERT INTO user_roles (user_id, role_id, tenant_id) SELECT $1, role_id, $2 FROM roles WHERE name = 'settings'`,
+          [userId, db.ids.tenants.acme],
+        );
+        turningOff = setActive(userId, false);
+        let waited = false;
+        for (let i = 0; i < 40 && !waited; i++) {
+          const [row] = await asAppInit<{ n: number }>(
+            `SELECT count(*)::int AS n FROM pg_stat_activity
+             WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+          );
+          waited = row!.n > 0;
+          if (!waited) await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        expect(waited).toBe(true);
+        await giving.query('COMMIT');
+      } finally {
+        giving.release();
+      }
+      await turningOff;
+      expect(await liveRoles(userId)).toEqual([]);
+    });
+
+    it("keeps a connection's own principal from rewriting what it withdrew (contract 5)", async () => {
+      const userId = Number((await createUser('tamper@acme.com')).body.id);
+      const c = await appRls.connect();
+      try {
+        await c.query('BEGIN');
+        await c.query(`SELECT set_config('app.actor_id', $1, true)`, [String(principalId)]);
+        await expect(
+          c.query(
+            `UPDATE scim_user_links SET withdrawn_user_role_ids = '{1}', deactivated_at = now() WHERE user_id = $1`,
+            [userId],
+          ),
+        ).rejects.toThrow(/permission denied/);
+      } finally {
+        await c.query('ROLLBACK');
+        c.release();
+      }
+    });
+
+    it('creates a person turned off with whatever access the app gives at creation withdrawn', async () => {
+      const res = await createUser('born-off@acme.com', { active: false });
+      expect(res.status).toBe(201);
+      expect(res.body.active).toBe(false);
+      expect(await liveRoles(Number(res.body.id))).toEqual([]);
     });
 
     it("updates by Okta's GET-then-PUT, and a PUT without active leaves it alone (contract 10)", async () => {
@@ -576,6 +742,16 @@ describe('SCIM provisioning', () => {
       const again = await createUser('reused@acme.com');
       expect(again.status).toBe(201);
       expect(Number(again.body.id)).not.toBe(id);
+    });
+
+    it('DELETE takes away access in its own tenant only, and keeps the account of someone with access elsewhere (contract 9)', async () => {
+      const id = Number((await createUser('moves-on@acme.com')).body.id);
+      await grant(id, db.ids.tenants.acme);
+      await grant(id, db.ids.tenants.globex);
+      expect((await call('DELETE', `/scim/v2/Users/${id}`)).status).toBe(204);
+      expect(await liveRoles(id)).toEqual([`${db.ids.tenants.globex}:user`]);
+      expect(await accountOff(id)).toBe(false);
+      expect((await call('GET', `/scim/v2/Users/${id}`)).status).toBe(404);
     });
 
     it('lets the provider refuse a create, writing nothing, with its message as the detail', async () => {
@@ -804,6 +980,62 @@ describe('SCIM provisioning', () => {
         async (c) => (await c.query(`SELECT 1 FROM users WHERE user_id = $1`, [userId])).rows,
       );
       expect(hidden).toEqual([]);
+    });
+  });
+
+  describe('removing a connection while it has people turned off', () => {
+    it('leaves someone with access elsewhere without access here, and someone with none listed as deactivated with their access kept', async () => {
+      const { globex } = db.ids.tenants;
+      const admin = await makeUser('GlobexSecurity3', 'sec3@admins-globex.example', globex, 'security');
+      const [ad] = await asAppInit<{ id: string }>(
+        `SELECT auth_domain_id AS id FROM auth_domains WHERE tenant_id = $1`,
+        [globex],
+      );
+      const asAdmin = <T>(fn: (c: pg.PoolClient) => Promise<T>) => withUser(appRls, { userId: admin }, fn);
+      const id = await asAdmin((c) => createScimConnection(c, Number(ad!.id)));
+      const token = (await asAdmin((c) => issueScimToken(c, id))).token;
+      const make = async (address: string) => {
+        const userId = Number(
+          (await call('POST', '/scim/v2/Users', { userName: address, displayName: address }, { token })).body.id,
+        );
+        await asAppInit(
+          `INSERT INTO user_roles (user_id, role_id, tenant_id) SELECT $1, role_id, $2 FROM roles WHERE name = 'user'`,
+          [userId, globex],
+        );
+        return userId;
+      };
+      const elsewhere = await make('elsewhere@globex.com');
+      await asAppInit(
+        `INSERT INTO user_roles (user_id, role_id, tenant_id) SELECT $1, role_id, $2 FROM roles WHERE name = 'user'`,
+        [elsewhere, db.ids.tenants.acme],
+      );
+      const onlyHere = await make('only-globex@globex.com');
+      for (const userId of [elsewhere, onlyHere]) {
+        const off = await call(
+          'PATCH',
+          `/scim/v2/Users/${userId}`,
+          { Operations: [{ op: 'replace', path: 'active', value: false }] },
+          { token },
+        );
+        expect(off.status).toBe(200);
+      }
+
+      await asAdmin((c) => removeScimConnection(c, id, provider));
+
+      const state = async (userId: number) =>
+        (
+          await asAppInit<{ off: boolean; here: number }>(
+            `SELECT u.deleted_at IS NOT NULL AS off,
+                    (SELECT count(*)::int FROM user_roles ur WHERE ur.user_id = u.user_id AND ur.tenant_id = $2 AND ur.deleted_at IS NULL) AS here
+             FROM users u WHERE u.user_id = $1`,
+            [userId, globex],
+          )
+        )[0];
+      expect(await state(elsewhere)).toEqual({ off: false, here: 0 });
+      expect(await state(onlyHere)).toEqual({ off: true, here: 1 });
+      // Unmanaged now: the admin can turn them back on by hand.
+      await asAdmin((c) => c.query(`UPDATE users SET deleted_at = NULL WHERE user_id = $1`, [onlyHere]));
+      expect(await state(onlyHere)).toEqual({ off: false, here: 1 });
     });
   });
 });

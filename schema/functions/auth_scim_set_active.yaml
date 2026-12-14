@@ -1,0 +1,68 @@
+name: auth_scim_set_active
+language: plpgsql
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: boolean
+args:
+  - name: p_user_id
+    type: bigint
+  - name: p_active
+    type: boolean
+body: |
+  DECLARE
+    v_connection bigint := auth_scim_actor_connection();
+    v_tenant bigint;
+    v_link_id bigint;
+    v_deactivated_at timestamptz;
+    v_was_withdrawn bigint[];
+    v_withdrawn bigint[];
+  BEGIN
+    IF NOT auth_scim_actor_manages(p_user_id) THEN
+      RAISE EXCEPTION 'auth_scim_set_active: user % is not managed by the calling SCIM connection', p_user_id
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    v_tenant := auth_scim_connection_tenant(v_connection);
+    SELECT scim_user_link_id, deactivated_at, withdrawn_user_role_ids
+    INTO v_link_id, v_deactivated_at, v_was_withdrawn
+    FROM scim_user_links
+    WHERE user_id = p_user_id AND scim_connection_id = v_connection AND deleted_at IS NULL
+    FOR UPDATE;
+
+    IF NOT p_active THEN
+      IF v_deactivated_at IS NOT NULL THEN
+        RETURN false;
+      END IF;
+      WITH withdrawn AS (
+        UPDATE user_roles SET deleted_at = now()
+        WHERE user_id = p_user_id AND tenant_id = v_tenant AND deleted_at IS NULL
+        RETURNING user_role_id
+      )
+      SELECT coalesce(array_agg(user_role_id), '{}') INTO v_withdrawn FROM withdrawn;
+      UPDATE scim_user_links SET deactivated_at = now(), withdrawn_user_role_ids = v_withdrawn
+      WHERE scim_user_link_id = v_link_id;
+      PERFORM auth_scim_end_sessions(p_user_id);
+      IF NOT EXISTS (SELECT 1 FROM user_roles WHERE user_id = p_user_id AND deleted_at IS NULL) THEN
+        UPDATE users SET deleted_at = now() WHERE user_id = p_user_id AND deleted_at IS NULL;
+      END IF;
+      RETURN true;
+    END IF;
+
+    UPDATE users SET deleted_at = NULL WHERE user_id = p_user_id AND deleted_at IS NOT NULL;
+    IF v_deactivated_at IS NULL THEN
+      RETURN false;
+    END IF;
+    UPDATE scim_user_links SET deactivated_at = NULL, withdrawn_user_role_ids = '{}'
+    WHERE scim_user_link_id = v_link_id;
+    UPDATE user_roles SET deleted_at = NULL
+    WHERE user_role_id = ANY (v_was_withdrawn)
+      AND user_id = p_user_id AND tenant_id = v_tenant AND deleted_at IS NOT NULL;
+    RETURN true;
+  END;
+comment: >
+  Turns a person the calling connection manages off or on in its tenant
+  (contract 8). Off withdraws their user_roles rows in the tenant, remembers
+  them on the link and ends every session; the account is deactivated too
+  only when no live role is left anywhere. On reactivates the account and
+  restores exactly the withdrawn rows. Returns true when the person's state in
+  the tenant changed.

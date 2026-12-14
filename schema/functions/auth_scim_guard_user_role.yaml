@@ -1,0 +1,35 @@
+name: auth_scim_guard_user_role
+language: plpgsql
+returns: trigger
+security: definer
+volatility: volatile
+set:
+  search_path: pg_catalog, public, pg_temp
+body: |
+  DECLARE
+    v_connection bigint;
+    v_deactivated_at timestamptz;
+  BEGIN
+    IF NEW.deleted_at IS NOT NULL OR NEW.tenant_id IS NULL THEN
+      RETURN NEW;
+    END IF;
+    -- FOR SHARE: auth_scim_set_active locks the link FOR UPDATE, so a role
+    -- being given and the person being turned off cannot both miss each other.
+    SELECT l.scim_connection_id, l.deactivated_at INTO v_connection, v_deactivated_at
+    FROM scim_user_links l
+    WHERE l.user_id = NEW.user_id
+      AND l.deleted_at IS NULL
+      AND auth_scim_connection_tenant(l.scim_connection_id) = NEW.tenant_id
+    FOR SHARE OF l;
+    IF v_deactivated_at IS NULL THEN
+      RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'user % is turned off in tenant % by SCIM connection %: turn them back on in the identity provider',
+      NEW.user_id, NEW.tenant_id, v_connection
+      USING ERRCODE = 'insufficient_privilege';
+  END;
+comment: >
+  Refuses a live user_roles row in a tenant whose SCIM connection has turned
+  the person off (SCIM active: false), so neither an admin, a group nor the app
+  can give them access there until the identity provider turns them back on.
+  SECURITY DEFINER so it reads the link whatever the writer may see.

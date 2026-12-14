@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Turning someone off in an identity provider now takes away their access in that workspace only.** Before, it deactivated their whole account, so access another workspace had given them stopped too, and that workspace's admins couldn't turn it back on. Their account is now deactivated only when they have no access left anywhere, and turning them back on restores exactly the access that was taken. While they are off, nothing can give them access in that workspace. Removing someone in the identity provider (`DELETE`) follows the same rule. Removing a connection while someone is turned off leaves them without access in that workspace if they have access elsewhere; if that workspace was their only access, their access there comes back and their account stays deactivated, so an admin can turn them back on.
+- **An identity provider that matches people by email now finds them.** Lookups by `emails.value` and `emails[type eq "work"].value`, which Entra uses when an admin matches on the work email, were refused, stopping provisioning.
+- **Creating someone who already exists now takes them over instead of failing.** When every address the identity provider sends at the workspace's domains belongs to one existing person it could manage, that person is adopted rather than refused as a duplicate on every sync.
+
+### Added
+
+- **`ScimProvider.userReactivated`** (optional): called when a connection turns someone back on, so an app that gives access from groups can bring theirs up to date.
+- **`ScimProvider.writeStarted`** (optional): runs first in every SCIM write's transaction, before the library locks anything, so an app can take the locks its own access writes take first and keep one lock order. Without it, an app that locks before writing access can deadlock against a SCIM write.
+
 ## [12.8.1] - 2026-12-14
 
 ### Fixed

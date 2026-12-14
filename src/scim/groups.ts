@@ -2,7 +2,7 @@ import { ScimError } from './errors.js';
 import { parseFilter } from './filter.js';
 import { applyGroupPatch, applyGroupReplace, parsePatch, type GroupState } from './model.js';
 import { GROUP_SCHEMA, listResponse } from './schemas.js';
-import { paging, providerContext, visibleUserIds, type RequestContext } from './users.js';
+import { paging, providerContext, turnedOn, visibleUserIds, type RequestContext } from './users.js';
 
 interface GroupRow {
   groupId: number;
@@ -159,8 +159,18 @@ async function changeMembers(
       [groupId, removed],
     );
   }
-  if (added.length > 0 || removed.length > 0) {
-    await ctx.provider.membershipChanged({ ...providerContext(ctx), groupId, displayName, added, removed });
+  // A person turned off in the tenant gets no access through a group (contract 8).
+  const on = await turnedOn(ctx, [...added, ...removed]);
+  const addedOn = added.filter((id) => on.has(id));
+  const removedOn = removed.filter((id) => on.has(id));
+  if (addedOn.length > 0 || removedOn.length > 0) {
+    await ctx.provider.membershipChanged({
+      ...providerContext(ctx),
+      groupId,
+      displayName,
+      added: addedOn,
+      removed: removedOn,
+    });
   }
 }
 

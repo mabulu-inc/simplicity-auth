@@ -6,7 +6,16 @@ import { ScimError, ScimRateLimitedError } from './errors.js';
 import { createGroup, deleteGroup, getGroup, listGroups, patchGroup, replaceGroup } from './groups.js';
 import { ERROR_SCHEMA, listResponse, resourceTypes, schemas, serviceProviderConfig } from './schemas.js';
 import type { ScimHandlers, ScimHandlersConfig } from './types.js';
-import { createUser, deleteUser, getUser, listUsers, patchUser, replaceUser, type RequestContext } from './users.js';
+import {
+  createUser,
+  deleteUser,
+  getUser,
+  listUsers,
+  patchUser,
+  providerContext,
+  replaceUser,
+  type RequestContext,
+} from './users.js';
 
 const CONTENT_TYPE = 'application/scim+json';
 const DEFAULT_MAX_PAGE_SIZE = 100;
@@ -153,6 +162,7 @@ export function createScimHandlers(config: ScimHandlersConfig): ScimHandlers {
         maxPageSize,
         maxMembersPerRequest,
       };
+      if (method !== 'GET') await config.provider.writeStarted?.(providerContext(ctx));
       if (target === undefined) {
         if (method === 'GET')
           return scimJson(users ? await listUsers(ctx, url.searchParams) : await listGroups(ctx, url.searchParams));

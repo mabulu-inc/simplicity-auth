@@ -56,7 +56,7 @@ export const VISIBLE_USERS = `
 const USER_COLUMNS = `
   u.user_id                              AS "userId",
   u.name                                 AS "name",
-  u.deleted_at IS NULL                   AS "active",
+  u.deleted_at IS NULL AND l.deactivated_at IS NULL AS "active",
   u.created_at                           AS "created",
   GREATEST(u.updated_at, l.updated_at)   AS "lastModified",
   l.scim_user_link_id IS NOT NULL        AS "managed",
@@ -232,13 +232,24 @@ async function assertAddressFree(ctx: RequestContext, address: string, exceptUse
 }
 
 async function setActive(ctx: RequestContext, userId: number, active: boolean): Promise<void> {
-  if (active) {
-    await ctx.db.query(`UPDATE users SET deleted_at = NULL WHERE user_id = $1 AND deleted_at IS NOT NULL`, [userId]);
-    return;
-  }
-  // Account-wide, and every session ends in the same transaction (contract 8).
-  await ctx.db.query(`UPDATE users SET deleted_at = now() WHERE user_id = $1 AND deleted_at IS NULL`, [userId]);
-  await ctx.db.query(`SELECT auth_scim_end_sessions($1)`, [userId]);
+  const { rows } = await ctx.db.query<{ changed: boolean }>(`SELECT auth_scim_set_active($1, $2) AS changed`, [
+    userId,
+    active,
+  ]);
+  if (active && rows[0]?.changed) await ctx.provider.userReactivated?.({ ...providerContext(ctx), userId });
+}
+
+/** The people among `userIds` the connection has not turned off in its tenant. */
+export async function turnedOn(ctx: RequestContext, userIds: number[]): Promise<Set<number>> {
+  if (userIds.length === 0) return new Set();
+  const { rows } = await ctx.db.query<{ id: string }>(
+    `SELECT x AS id FROM unnest($2::bigint[]) AS x
+     WHERE NOT EXISTS (SELECT 1 FROM scim_user_links l
+                       WHERE l.user_id = x AND l.scim_connection_id = $1
+                         AND l.deleted_at IS NULL AND l.deactivated_at IS NOT NULL)`,
+    [ctx.connectionId, userIds],
+  );
+  return new Set(rows.map((r) => Number(r.id)));
 }
 
 async function claim(ctx: RequestContext, userId: number, state: UserState): Promise<void> {
@@ -278,7 +289,6 @@ async function save(ctx: RequestContext, current: LoadedUser | null, next: UserS
     ]);
     const userId = Number(rows[0]!.userId);
     await claim(ctx, userId, next);
-    if (next.active === false) await setActive(ctx, userId, false);
     return userId;
   }
 
@@ -349,14 +359,26 @@ export async function getUser(ctx: RequestContext, id: string): Promise<object> 
   return resource(ctx, await requireUser(ctx, id));
 }
 
+// Entra's form when an admin matches people on their work email, and the plain one.
+const EMAIL_FILTERS = ['emails.value', 'emails[type eq "work"].value'];
+
 export async function listUsers(ctx: RequestContext, params: URLSearchParams): Promise<object> {
   const { startIndex, count } = paging(params, ctx.maxPageSize);
   const where: string[] = [];
   const values: unknown[] = [ctx.connectionId, ctx.tenantId];
   const filter = params.get('filter');
   if (filter) {
-    for (const clause of parseFilter(filter, ['userName', 'externalId'])) {
-      if (clause.attribute === 'userName') {
+    for (const clause of parseFilter(filter, ['userName', 'externalId', ...EMAIL_FILTERS])) {
+      if (EMAIL_FILTERS.includes(clause.attribute)) {
+        values.push(clause.value);
+        const p = `$${values.length}`;
+        where.push(`(EXISTS (SELECT 1 FROM user_communication_methods m
+                             JOIN communication_channels cc
+                               ON cc.communication_channel_id = m.communication_channel_id AND cc.name = 'email'
+                             WHERE m.user_id = u.user_id AND m.deleted_at IS NULL AND lower(m.code) = lower(${p}))
+                     OR EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(l.attributes -> 'emails', '[]'::jsonb)) e
+                                WHERE lower(e ->> 'value') = lower(${p})))`);
+      } else if (clause.attribute === 'userName') {
         // Contract 2: an address outside the governed domains matches nobody, without a lookup.
         if (!(await governs(ctx, clause.value))) return listResponse([], 0, startIndex);
         values.push(clause.value);
@@ -392,9 +414,46 @@ export async function listUsers(ctx: RequestContext, params: URLSearchParams): P
 
 export async function createUser(ctx: RequestContext, body: unknown): Promise<object> {
   const next = applyUserReplace({ active: true }, body);
+  const existing = await adoptable(ctx, next);
+  if (existing) {
+    const current = await requireUser(ctx, String(existing));
+    return respondWith(ctx, await save(ctx, current, applyUserReplace(stateOf(current), body)));
+  }
   const userId = await save(ctx, null, next);
   await ctx.provider.userCreated({ ...providerContext(ctx), userId });
+  // After the provider, so access it gives at creation is withdrawn with the rest (contract 8).
+  if (next.active === false) await setActive(ctx, userId, false);
   return respondWith(ctx, userId);
+}
+
+/**
+ * The one unmanaged person a create's governed addresses already belong to,
+ * whom the create adopts instead (contract 6), or null to create someone new.
+ */
+async function adoptable(ctx: RequestContext, next: UserState): Promise<number | null> {
+  if (!next.userName || !(await governs(ctx, next.userName))) return null;
+  const addresses: string[] = [];
+  for (const address of addressesOf(next)) {
+    if (address === next.userName || (await governs(ctx, address))) addresses.push(address.toLowerCase());
+  }
+  const { rows } = await ctx.db.query<{ userId: string; managed: boolean }>(
+    `SELECT u.user_id AS "userId", l.scim_user_link_id IS NOT NULL AS managed ${VISIBLE_USERS}
+       AND EXISTS (SELECT 1 FROM user_communication_methods m
+                   JOIN communication_channels cc
+                     ON cc.communication_channel_id = m.communication_channel_id AND cc.name = 'email'
+                   WHERE m.user_id = u.user_id AND m.deleted_at IS NULL AND lower(m.code) = ANY($3::text[]))
+     ORDER BY u.user_id`,
+    [ctx.connectionId, ctx.tenantId, addresses],
+  );
+  if (rows.length > 1) {
+    throw new ScimError(
+      409,
+      `These addresses belong to different Users (ids ${rows.map((r) => r.userId).join(', ')}). Send the addresses of one person.`,
+      'uniqueness',
+    );
+  }
+  const only = rows[0];
+  return only && !only.managed ? Number(only.userId) : null;
 }
 
 export async function replaceUser(ctx: RequestContext, id: string, body: unknown): Promise<object> {
@@ -419,12 +478,14 @@ export async function deleteUser(ctx: RequestContext, id: string): Promise<void>
   const userId = current.row.userId;
   if (!current.row.managed) await claim(ctx, userId, stateOf(current));
 
+  const on = (await turnedOn(ctx, [userId])).has(userId);
   for (const group of current.groups) {
     await ctx.db.query(
       `UPDATE scim_group_members SET deleted_at = now()
        WHERE scim_group_id = $1 AND user_id = $2 AND deleted_at IS NULL`,
       [group.groupId, userId],
     );
+    if (!on) continue;
     await ctx.provider.membershipChanged({
       ...providerContext(ctx),
       groupId: group.groupId,

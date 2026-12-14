@@ -6,7 +6,8 @@ export interface EqClause {
   value: string;
 }
 
-const CLAUSE = /^\s*([A-Za-z][\w.:-]*)\s+eq\s+("(?:[^"\\]|\\.)*")\s*$/i;
+// An attribute path, optionally with Entra's one value filter: emails[type eq "work"].value.
+const CLAUSE = /^\s*([A-Za-z][\w.:-]*(?:\[\s*type\s+eq\s+"work"\s*\]\.value)?)\s+eq\s+("(?:[^"\\]|\\.)*")\s*$/i;
 
 /**
  * Parse a SCIM filter: `eq` comparisons on string attributes, alone or joined
@@ -24,7 +25,7 @@ export function parseFilter(filter: string, allowed: readonly string[]): EqClaus
         `Unsupported filter: ${filter}. Only "attribute eq \\"value\\"", joined by "and", is supported.`,
         'invalidFilter',
       );
-    const name = stripCoreUrn(m[1]!);
+    const name = stripCoreUrn(m[1]!).replace(/\[\s*type\s+eq\s+"work"\s*\]/i, '[type eq "work"]');
     const attribute = allowed.find((a) => a.toLowerCase() === name.toLowerCase());
     if (!attribute) {
       throw new ScimError(
