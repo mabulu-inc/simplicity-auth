@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A tenant's security admins can now see and manage a person its SCIM connection provisioned before that person has any access.** Before, someone created over SCIM with no role yet was hidden from every admin of the tenant that created them, so no one could give them access.
+
 ## [12.8.0] - 2026-12-14
 
 ### Added

@@ -6,9 +6,10 @@ security: definer
 set:
   search_path: pg_catalog, public, pg_temp
 # True when the current actor is a security admin for at least one tenant the
-# target user holds a role in — i.e. they share a tenant where the actor holds
-# `security`. This is the "a security admin manages the users in their tenants"
-# rule, used by the users and user_communication_methods policies.
+# target user holds a role in, or whose SCIM connection manages them (a person
+# it provisioned may hold no role yet). This is the "a security admin manages
+# the users in their tenants" rule, used by the users and
+# user_communication_methods policies.
 returns: boolean
 args:
   - name: target_user_id
@@ -21,9 +22,15 @@ body: |
       WHERE t.user_id = target_user_id
         AND t.deleted_at IS NULL
         AND auth_has_role('security', t.tenant_id)
+    ) OR EXISTS (
+      SELECT 1
+      FROM scim_user_links l
+      WHERE l.user_id = target_user_id
+        AND l.deleted_at IS NULL
+        AND auth_has_role('security', auth_scim_connection_tenant(l.scim_connection_id))
     );
   END;
 comment: >
   True if the current actor holds the security role over a tenant the target
-  user belongs to. SECURITY DEFINER so RLS policies can call it without
+  user belongs to, or whose SCIM connection manages them. SECURITY DEFINER so RLS policies can call it without
   recursing on user_roles.

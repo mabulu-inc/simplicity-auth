@@ -773,4 +773,37 @@ describe('SCIM provisioning', () => {
       ).toBe(userId);
     });
   });
+
+  describe("the tenant's admins", () => {
+    it('see and administer a person their connection created with no access yet, which other tenants cannot', async () => {
+      const created = await createUser('no-access-yet@acme.com');
+      expect(created.status).toBe(201);
+      const userId = Number(created.body.id);
+      const seen = await asSecurityAdmin(
+        async (c) =>
+          (
+            await c.query(
+              `SELECT u.user_id, ucm.code FROM users u
+         JOIN user_communication_methods ucm ON ucm.user_id = u.user_id AND ucm.deleted_at IS NULL
+         WHERE u.user_id = $1`,
+              [userId],
+            )
+          ).rows,
+      );
+      expect(seen).toEqual([{ user_id: String(userId), code: 'no-access-yet@acme.com' }]);
+
+      const globexAdmin = await makeUser(
+        'GlobexSecurity2',
+        'security2@globex.example',
+        db.ids.tenants.globex,
+        'security',
+      );
+      const hidden = await withUser(
+        appRls,
+        { userId: globexAdmin },
+        async (c) => (await c.query(`SELECT 1 FROM users WHERE user_id = $1`, [userId])).rows,
+      );
+      expect(hidden).toEqual([]);
+    });
+  });
 });
