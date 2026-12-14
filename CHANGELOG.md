@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Now depends on `@smplcty/db` 5 (previously 4) and `otplib` 13.6. Auth uses
+  only `withTransaction` from `@smplcty/db`, which did not change in 5.0, so
+  nothing changes for callers; apps that also call `connect()` directly should
+  follow the `@smplcty/db` 5.0 upgrade note. Development tooling and the
+  documentation site are updated to current versions.
+
 ## [12.7.0] - 2026-12-11
 
 ### Added
