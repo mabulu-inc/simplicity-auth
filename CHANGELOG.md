@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.8.2] - 2026-12-14
+
 ### Fixed
 
 - **Turning someone off in an identity provider now takes away their access in that workspace only.** Before, it deactivated their whole account, so access another workspace had given them stopped too, and that workspace's admins couldn't turn it back on. Their account is now deactivated only when they have no access left anywhere, and turning them back on restores exactly the access that was taken. While they are off, nothing can give them access in that workspace. Removing someone in the identity provider (`DELETE`) follows the same rule. Removing a connection while someone is turned off leaves them without access in that workspace if they have access elsewhere; if that workspace was their only access, their access there comes back and their account stays deactivated, so an admin can turn them back on.
@@ -942,7 +944,8 @@ Baseline release. Notes for this and earlier versions are on the
 [GitHub releases page](https://github.com/mabulu-inc/simplicity-auth/releases);
 the Keep a Changelog history starts from the next release.
 
-[Unreleased]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.8.1...HEAD
+[Unreleased]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.8.2...HEAD
+[12.8.2]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.8.1...v12.8.2
 [12.8.1]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.8.0...v12.8.1
 [12.8.0]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.7.1...v12.8.0
 [12.7.1]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.7.0...v12.7.1
