@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.8.1] - 2026-12-14
+
 ### Fixed
 
 - **A tenant's security admins can now see and manage a person its SCIM connection provisioned before that person has any access.** Before, someone created over SCIM with no role yet was hidden from every admin of the tenant that created them, so no one could give them access.
@@ -929,7 +931,8 @@ Baseline release. Notes for this and earlier versions are on the
 [GitHub releases page](https://github.com/mabulu-inc/simplicity-auth/releases);
 the Keep a Changelog history starts from the next release.
 
-[Unreleased]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.8.0...HEAD
+[Unreleased]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.8.1...HEAD
+[12.8.1]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.8.0...v12.8.1
 [12.8.0]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.7.1...v12.8.0
 [12.7.1]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.7.0...v12.7.1
 [12.7.0]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.6.0...v12.7.0
