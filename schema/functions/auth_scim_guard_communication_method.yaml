@@ -1,0 +1,46 @@
+name: auth_scim_guard_communication_method
+language: plpgsql
+returns: trigger
+security: invoker
+volatility: volatile
+body: |
+  DECLARE
+    v_actor    bigint;
+    v_managing bigint;
+  BEGIN
+    IF TG_OP = 'UPDATE'
+       AND NEW.code IS NOT DISTINCT FROM OLD.code
+       AND NEW.deleted_at IS NOT DISTINCT FROM OLD.deleted_at
+       AND NEW.user_id = OLD.user_id
+       AND NEW.communication_channel_id = OLD.communication_channel_id THEN
+      RETURN NEW;
+    END IF;
+    v_actor := auth_scim_actor_connection();
+
+    v_managing := auth_scim_managing_connection(NEW.user_id);
+    IF v_managing IS NOT NULL AND v_managing IS DISTINCT FROM v_actor
+       AND EXISTS (SELECT 1 FROM communication_channels cc
+                   WHERE cc.communication_channel_id = NEW.communication_channel_id AND cc.name = 'email')
+       AND auth_scim_governs(v_managing, substring(NEW.code FROM '@([^@]*)$')) THEN
+      RAISE EXCEPTION 'user % is managed by SCIM connection %: change their address in the identity provider',
+        NEW.user_id, v_managing
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    IF TG_OP = 'UPDATE' THEN
+      v_managing := auth_scim_managing_connection(OLD.user_id);
+      IF v_managing IS NOT NULL AND v_managing IS DISTINCT FROM v_actor
+         AND EXISTS (SELECT 1 FROM communication_channels cc
+                     WHERE cc.communication_channel_id = OLD.communication_channel_id AND cc.name = 'email')
+         AND auth_scim_governs(v_managing, substring(OLD.code FROM '@([^@]*)$')) THEN
+        RAISE EXCEPTION 'user % is managed by SCIM connection %: change their address in the identity provider',
+          OLD.user_id, v_managing
+          USING ERRCODE = 'insufficient_privilege';
+      END IF;
+    END IF;
+    RETURN NEW;
+  END;
+comment: >
+  While a person is managed by a SCIM connection, only that connection adds,
+  changes or retires their email addresses at the domains it governs. Other
+  addresses stay theirs and their admins' to edit.

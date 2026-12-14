@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- SCIM 2.0 provisioning, in the new `@smplcty/auth/scim` entry point. A tenant's
+  identity provider (Entra, Okta and others) can now create people, keep their
+  names and addresses current, and push its groups. Turning someone off at the
+  identity provider deactivates their account and ends every open session at
+  its next sync. The library stores groups but grants no access of its own: your
+  app's provider decides what each person and group gets. Mount
+  `createScimHandlers`, and give a tenant's security admin
+  `createScimConnection`, `issueScimToken` and `removeScimConnection`. See the
+  [SCIM provisioning guide](https://mabulu-inc.github.io/simplicity-auth/provisioning/scim/).
+
+### Changed
+
+- While a SCIM connection manages a person, only that connection can change
+  their name, active state, or email addresses at the tenant's verified
+  domains. Other writers, your app's own admin routes included, are refused,
+  because the identity provider would undo the change at its next sync. Access
+  stays yours to edit. Nothing changes for people no connection manages.
+- **Upgrade note:** each SCIM connection acts as its own service user holding
+  `security` in its tenant. If a screen lists a tenant's users or role grants,
+  exclude `kind = 'service'` there. The schema upgrade needs no extra flags.
+
 ## [12.7.1] - 2026-12-14
 
 ### Changed

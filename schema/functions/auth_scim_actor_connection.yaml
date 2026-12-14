@@ -1,0 +1,23 @@
+name: auth_scim_actor_connection
+language: plpgsql
+volatility: stable
+parallel: restricted
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: bigint
+args: []
+body: |
+  BEGIN
+    RETURN (
+      SELECT c.scim_connection_id
+      FROM scim_connections c
+      JOIN auth_domains ad ON ad.auth_domain_id = c.auth_domain_id AND ad.deleted_at IS NULL
+      JOIN users p ON p.user_id = c.principal_user_id AND p.deleted_at IS NULL
+      WHERE c.principal_user_id = current_user_id()
+        AND c.deleted_at IS NULL
+    );
+  END;
+comment: >
+  The live SCIM connection the current actor is the principal of, or NULL when
+  the actor is anyone else. One indexed lookup on the principal.

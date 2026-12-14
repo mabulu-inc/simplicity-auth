@@ -1,0 +1,55 @@
+name: auth_scim_claim_user
+language: plpgsql
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: void
+args:
+  - name: p_user_id
+    type: bigint
+  - name: p_external_id
+    type: text
+  - name: p_attributes
+    type: jsonb
+body: |
+  DECLARE
+    v_connection_id bigint := auth_scim_actor_connection();
+    v_managing      bigint := auth_scim_managing_connection(p_user_id);
+  BEGIN
+    IF v_connection_id IS NULL THEN
+      RAISE EXCEPTION 'auth_scim_claim_user: the actor is not a live SCIM connection'
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF v_managing = v_connection_id THEN
+      RETURN;
+    END IF;
+    IF v_managing IS NOT NULL THEN
+      RAISE EXCEPTION 'auth_scim_claim_user: user % is managed by another SCIM connection', p_user_id
+        USING ERRCODE = 'unique_violation';
+    END IF;
+    -- Only a person with a live address at a domain this connection governs.
+    IF NOT EXISTS (
+      SELECT 1
+      FROM users u
+      JOIN user_communication_methods m ON m.user_id = u.user_id AND m.deleted_at IS NULL
+      JOIN communication_channels cc
+        ON cc.communication_channel_id = m.communication_channel_id AND cc.name = 'email'
+      WHERE u.user_id = p_user_id
+        AND u.kind = 'human'
+        AND auth_scim_governs(v_connection_id, substring(m.code FROM '@([^@]*)$'))
+    ) THEN
+      RAISE EXCEPTION 'auth_scim_claim_user: user % has no address this connection governs', p_user_id
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    -- A link left by a connection that is no longer live manages nobody; end it.
+    UPDATE scim_user_links SET deleted_at = now()
+    WHERE user_id = p_user_id AND deleted_at IS NULL;
+
+    INSERT INTO scim_user_links (scim_connection_id, user_id, external_id, attributes)
+    VALUES (v_connection_id, p_user_id, p_external_id, COALESCE(p_attributes, '{}'::jsonb));
+  END;
+comment: >
+  Make the calling SCIM connection the manager of a person, on its first write
+  to them. Refused when another live connection manages them, or when they
+  have no live address at a domain the connection governs.

@@ -1,0 +1,35 @@
+name: auth_scim_address_in_use
+language: plpgsql
+volatility: stable
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: boolean
+args:
+  - name: p_address
+    type: text
+  - name: p_except_user_id
+    type: bigint
+body: |
+  DECLARE
+    v_connection_id bigint := auth_scim_actor_connection();
+  BEGIN
+    IF v_connection_id IS NULL
+       OR NOT auth_scim_governs(v_connection_id, substring(p_address FROM '@([^@]*)$')) THEN
+      RAISE EXCEPTION 'auth_scim_address_in_use: not an address the calling SCIM connection governs'
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN EXISTS (
+      SELECT 1
+      FROM user_communication_methods m
+      JOIN communication_channels cc
+        ON cc.communication_channel_id = m.communication_channel_id AND cc.name = 'email'
+      WHERE lower(m.code) = lower(p_address)
+        AND m.deleted_at IS NULL
+        AND m.user_id IS DISTINCT FROM p_except_user_id
+    );
+  END;
+comment: >
+  Whether a live email address at a domain the calling SCIM connection governs
+  belongs to anyone other than p_except_user_id, including people the
+  connection cannot see. Answers yes or no only, never who.

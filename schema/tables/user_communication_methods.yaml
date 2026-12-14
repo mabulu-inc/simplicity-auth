@@ -42,7 +42,8 @@ indexes:
 # RLS. A communication method follows its owning user: you manage your own, and
 # a security admin manages those of users they administer (auth_can_admin_user).
 # Since a plain user can only "see" themselves, they can only touch their own
-# contact methods; a security admin reaches every user in their tenants.
+# contact methods; a security admin reaches every user in their tenants. A SCIM
+# connection's principal reaches the people it manages.
 rls: true
 policies:
   - name: user_communication_methods_access
@@ -52,6 +53,16 @@ policies:
     using: |-
       user_communication_methods.user_id = current_user_id()
       OR auth_can_admin_user(user_communication_methods.user_id)
+      OR auth_scim_actor_manages(user_communication_methods.user_id)
     check: |-
       user_communication_methods.user_id = current_user_id()
       OR auth_can_admin_user(user_communication_methods.user_id)
+      OR auth_scim_actor_manages(user_communication_methods.user_id)
+# While a SCIM connection manages a person, only it writes their addresses at
+# the domains it governs. See auth_scim_guard_communication_method.
+triggers:
+  - name: 20_auth_scim_guard_communication_method
+    timing: BEFORE
+    events: [INSERT, UPDATE]
+    function: auth_scim_guard_communication_method
+    for_each: ROW

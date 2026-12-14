@@ -35,6 +35,14 @@ const EXPECTED: Record<string, { rls: string[]; privileged: string[] }> = {
   // and status columns), so no table-level privilege; the sign-in machinery
   // reads the ciphertext for the token exchange.
   auth_domain_credentials: { rls: [], privileged: ['SELECT'] },
+  // SCIM. Connections are created and removed only through SECURITY DEFINER
+  // functions; links only created through one. Tokens: column grants only, so
+  // app_rls never reads token_hash, and nobody gets a table-level privilege.
+  scim_connections: { rls: ['SELECT'], privileged: ['SELECT'] },
+  scim_tokens: { rls: [], privileged: [] },
+  scim_user_links: { rls: ['SELECT', 'UPDATE'], privileged: ['SELECT', 'UPDATE'] },
+  scim_groups: { rls: ['SELECT', 'INSERT', 'UPDATE'], privileged: ['SELECT', 'INSERT', 'UPDATE'] },
+  scim_group_members: { rls: ['SELECT', 'INSERT', 'UPDATE'], privileged: ['SELECT', 'INSERT', 'UPDATE'] },
 };
 const PRIVS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
 

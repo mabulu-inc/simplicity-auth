@@ -1,0 +1,26 @@
+name: auth_scim_end_sessions
+language: plpgsql
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: void
+args:
+  - name: p_user_id
+    type: bigint
+body: |
+  BEGIN
+    IF NOT auth_scim_actor_manages(p_user_id) THEN
+      RAISE EXCEPTION 'auth_scim_end_sessions: user % is not managed by the calling SCIM connection', p_user_id
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    UPDATE sessions s
+    SET expires_at = now()
+    FROM user_communication_methods ucm
+    WHERE ucm.user_communication_method_id = s.user_communication_method_id
+      AND ucm.user_id = p_user_id
+      AND s.expires_at > now();
+  END;
+comment: >
+  End every open session of a person the calling SCIM connection manages, in
+  the caller's transaction. sessions is closed to the request role, so a
+  deactivation reaches it only through here.

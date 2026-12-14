@@ -1,0 +1,25 @@
+name: auth_scim_guard_user
+language: plpgsql
+returns: trigger
+security: invoker
+volatility: volatile
+body: |
+  DECLARE
+    v_managing bigint;
+  BEGIN
+    IF NEW.name IS NOT DISTINCT FROM OLD.name
+       AND NEW.deleted_at IS NOT DISTINCT FROM OLD.deleted_at THEN
+      RETURN NEW;
+    END IF;
+    v_managing := auth_scim_managing_connection(OLD.user_id);
+    IF v_managing IS NULL OR v_managing = auth_scim_actor_connection() THEN
+      RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'user % is managed by SCIM connection %: change their name or active state in the identity provider',
+      OLD.user_id, v_managing
+      USING ERRCODE = 'insufficient_privilege';
+  END;
+comment: >
+  While a person is managed by a SCIM connection, only that connection changes
+  their name or active state (deleted_at). Two writers on one field means the
+  IdP silently undoes the other at its next sync.

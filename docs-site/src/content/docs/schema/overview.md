@@ -24,6 +24,11 @@ and writes only its own domain.
 │   ├── auth_domains.yaml             # + audit, RLS; app_rls SELECT/INSERT/UPDATE; tenant's IdP(s)
 │   ├── tenant_email_domains.yaml     # + audit, RLS; app_rls SELECT + column-scoped writes; verified_at app_privileged only
 │   ├── auth_domain_credentials.yaml  # + audit, RLS; encrypted client credentials; app_rls writes them, never reads them back
+│   ├── scim_connections.yaml         # + audit, RLS; a tenant IdP's SCIM connection and its service principal
+│   ├── scim_tokens.yaml              # + audit, RLS; bearer-token hashes; app_rls writes them, never reads the hash back
+│   ├── scim_user_links.yaml          # + audit, RLS; who a connection manages, and what it last sent
+│   ├── scim_groups.yaml              # + audit, RLS; a connection's groups
+│   ├── scim_group_members.yaml       # + audit, RLS; their members
 │   ├── sessions.yaml                 # credential — app_privileged only; PK = token hash
 │   └── dev_otp_enrollments.yaml      # credential (TOTP secrets) — app_privileged only
 ├── functions/
@@ -32,7 +37,8 @@ and writes only its own domain.
 │   ├── auth_has_role.yaml            # RLS helper — holds role over tenant
 │   ├── auth_in_tenant.yaml           # RLS helper — any role reaching tenant
 │   ├── auth_can_admin_user.yaml      # RLS helper — security admin shares a tenant with the user
-│   └── auth_create_user.yaml         # authority-checked atomic provisioning
+│   ├── auth_create_user.yaml         # authority-checked atomic provisioning
+│   └── auth_scim_*.yaml              # SCIM: token lookup, connection setup, the writes RLS cannot make, guard triggers
 └── post/
     ├── 0001-backfill-audit-by.sql    # attributes seeded rows to app-init before NOT NULL tighten
     └── 0002-backfill-role-values.sql # back-fills the standard role values on pre-existing rows
@@ -67,7 +73,11 @@ declare them):
   identity tables (`tenants`, `user_roles`, `user_communication_methods`,
   `auth_domains`); `SELECT/UPDATE` on `users`. On `auth_domain_credentials` it
   can write the encrypted credential but only read the status and public-key
-  columns. It gets **no** access to the other credential tables and **cannot** raw-INSERT a user or write reference data.
+  columns. On `scim_tokens` it can write a token hash and revoke a
+  token, but never read a hash back. `SELECT` on `scim_connections` (created and
+  removed only through SECURITY DEFINER functions), `SELECT/UPDATE` on
+  `scim_user_links`, and `SELECT/INSERT/UPDATE` on `scim_groups` and
+  `scim_group_members`. It gets **no** access to the other credential tables and **cannot** raw-INSERT a user or write reference data.
 - **`app_privileged`** — the trusted, `BYPASSRLS` auth machinery, a **member of
   `app_rls`** (so it inherits the above). The library grants it the privileged
   delta directly: `SELECT/INSERT/UPDATE` on `sessions` and `dev_otp_enrollments`,

@@ -1,0 +1,51 @@
+name: auth_scim_remove_connection
+language: plpgsql
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: void
+args:
+  - name: p_connection_id
+    type: bigint
+body: |
+  DECLARE
+    v_tenant_id    bigint;
+    v_principal_id bigint;
+  BEGIN
+    IF current_user_id() IS NULL THEN
+      RAISE EXCEPTION 'auth_scim_remove_connection: no authenticated actor (app.actor_id is unset)';
+    END IF;
+
+    -- The auth domain may already be gone; the connection can still be removed.
+    SELECT ad.tenant_id, c.principal_user_id INTO v_tenant_id, v_principal_id
+    FROM scim_connections c
+    JOIN auth_domains ad ON ad.auth_domain_id = c.auth_domain_id
+    WHERE c.scim_connection_id = p_connection_id AND c.deleted_at IS NULL;
+    IF v_tenant_id IS NULL OR NOT auth_has_role('security', v_tenant_id) THEN
+      RAISE EXCEPTION 'auth_scim_remove_connection: not authorized for SCIM connection %', p_connection_id
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    -- People are left as they are, and unmanaged: nobody is deactivated.
+    UPDATE scim_group_members m SET deleted_at = now()
+    FROM scim_groups g
+    WHERE g.scim_group_id = m.scim_group_id
+      AND g.scim_connection_id = p_connection_id
+      AND m.deleted_at IS NULL;
+    UPDATE scim_groups SET deleted_at = now()
+    WHERE scim_connection_id = p_connection_id AND deleted_at IS NULL;
+    UPDATE scim_user_links SET deleted_at = now()
+    WHERE scim_connection_id = p_connection_id AND deleted_at IS NULL;
+    UPDATE scim_tokens SET deleted_at = now()
+    WHERE scim_connection_id = p_connection_id AND deleted_at IS NULL;
+    UPDATE user_roles SET deleted_at = now()
+    WHERE user_id = v_principal_id AND deleted_at IS NULL;
+    UPDATE users SET deleted_at = now()
+    WHERE user_id = v_principal_id AND deleted_at IS NULL;
+    UPDATE scim_connections SET deleted_at = now()
+    WHERE scim_connection_id = p_connection_id;
+  END;
+comment: >
+  Remove a SCIM connection: revoke its tokens, end its groups and links, and
+  retire its principal. Its people stay as they are, unmanaged. The caller
+  must hold security in the connection's tenant.

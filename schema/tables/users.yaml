@@ -61,6 +61,8 @@ seeds:
 # goes through auth_create_user (atomic + authority-checked), or the privileged
 # role for OIDC auto-provisioning (which is why app_privileged, not app_rls,
 # holds the users INSERT grant). The owner/privileged pool bypasses all of this.
+# A SCIM connection's principal also sees and updates the people it manages
+# (auth_scim_actor_manages), including one an admin has left with no role.
 rls: true
 policies:
   - name: users_select
@@ -71,6 +73,7 @@ policies:
       users.user_id = current_user_id()
       OR users.created_by = current_user_id()
       OR auth_can_admin_user(users.user_id)
+      OR auth_scim_actor_manages(users.user_id)
   - name: users_update
     for: UPDATE
     to: app_rls
@@ -78,6 +81,16 @@ policies:
     using: |-
       users.created_by = current_user_id()
       OR auth_can_admin_user(users.user_id)
+      OR auth_scim_actor_manages(users.user_id)
     check: |-
       users.created_by = current_user_id()
       OR auth_can_admin_user(users.user_id)
+      OR auth_scim_actor_manages(users.user_id)
+# While a SCIM connection manages a person, only it changes their name or
+# active state (deleted_at). See auth_scim_guard_user.
+triggers:
+  - name: 20_auth_scim_guard_user
+    timing: BEFORE
+    events: [UPDATE]
+    function: auth_scim_guard_user
+    for_each: ROW

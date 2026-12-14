@@ -1,0 +1,56 @@
+name: auth_scim_create_connection
+language: plpgsql
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: bigint
+args:
+  - name: p_auth_domain_id
+    type: bigint
+body: |
+  DECLARE
+    v_tenant_id     bigint;
+    v_connection_id bigint;
+    v_principal_id  bigint;
+  BEGIN
+    IF current_user_id() IS NULL THEN
+      RAISE EXCEPTION 'auth_scim_create_connection: no authenticated actor (app.actor_id is unset)';
+    END IF;
+
+    SELECT tenant_id INTO v_tenant_id
+    FROM auth_domains
+    WHERE auth_domain_id = p_auth_domain_id AND deleted_at IS NULL;
+    -- One message for "no such auth domain" and "not yours", so the call
+    -- cannot be used to probe other tenants' auth domains.
+    IF v_tenant_id IS NULL OR NOT auth_has_role('security', v_tenant_id) THEN
+      RAISE EXCEPTION 'auth_scim_create_connection: not authorized for auth domain %', p_auth_domain_id
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM scim_connections
+               WHERE auth_domain_id = p_auth_domain_id AND deleted_at IS NULL) THEN
+      RAISE EXCEPTION 'auth_scim_create_connection: auth domain % already has a SCIM connection', p_auth_domain_id
+        USING ERRCODE = 'unique_violation';
+    END IF;
+
+    -- The principal is named after its connection, so take the id first.
+    v_connection_id := nextval(pg_get_serial_sequence('public.scim_connections', 'scim_connection_id'));
+
+    INSERT INTO users (name, kind)
+    VALUES ('scim-connection-' || v_connection_id, 'service')
+    RETURNING user_id INTO v_principal_id;
+
+    INSERT INTO user_roles (user_id, role_id, tenant_id)
+    SELECT v_principal_id, r.role_id, v_tenant_id
+    FROM roles r
+    WHERE r.name = 'security' AND r.deleted_at IS NULL;
+
+    INSERT INTO scim_connections (scim_connection_id, auth_domain_id, principal_user_id)
+    VALUES (v_connection_id, p_auth_domain_id, v_principal_id);
+
+    RETURN v_connection_id;
+  END;
+comment: >
+  Create a SCIM connection for an auth domain, with its own service principal
+  holding security in the auth domain's tenant. The caller must hold security
+  in that tenant.

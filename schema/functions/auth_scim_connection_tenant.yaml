@@ -1,0 +1,26 @@
+name: auth_scim_connection_tenant
+language: plpgsql
+volatility: stable
+parallel: restricted
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: bigint
+args:
+  - name: p_connection_id
+    type: bigint
+body: |
+  BEGIN
+    RETURN (
+      SELECT ad.tenant_id
+      FROM scim_connections c
+      JOIN auth_domains ad ON ad.auth_domain_id = c.auth_domain_id AND ad.deleted_at IS NULL
+      JOIN users p ON p.user_id = c.principal_user_id AND p.deleted_at IS NULL
+      WHERE c.scim_connection_id = p_connection_id
+        AND c.deleted_at IS NULL
+    );
+  END;
+comment: >
+  The tenant of a live SCIM connection (the connection, its auth domain and
+  its principal all live), or NULL. SECURITY DEFINER so RLS policies can call
+  it without recursing.

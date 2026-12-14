@@ -1,0 +1,47 @@
+name: auth_scim_create_user
+language: plpgsql
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: bigint
+args:
+  - name: p_name
+    type: text
+  - name: p_addresses
+    type: text[]
+body: |
+  DECLARE
+    v_connection_id bigint := auth_scim_actor_connection();
+    v_user_id       bigint;
+    v_address       text;
+  BEGIN
+    IF v_connection_id IS NULL THEN
+      RAISE EXCEPTION 'auth_scim_create_user: the actor is not a live SCIM connection'
+        USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    IF p_addresses IS NULL OR cardinality(p_addresses) = 0 THEN
+      RAISE EXCEPTION 'auth_scim_create_user: at least one address is required';
+    END IF;
+    FOREACH v_address IN ARRAY p_addresses LOOP
+      IF NOT auth_scim_governs(v_connection_id, substring(v_address FROM '@([^@]*)$')) THEN
+        RAISE EXCEPTION 'auth_scim_create_user: % is not at a domain this connection governs', v_address
+          USING ERRCODE = 'insufficient_privilege';
+      END IF;
+    END LOOP;
+
+    INSERT INTO users (name, kind)
+    VALUES (p_name, 'human')
+    RETURNING user_id INTO v_user_id;
+
+    INSERT INTO user_communication_methods (user_id, communication_channel_id, code)
+    SELECT v_user_id, cc.communication_channel_id, a
+    FROM unnest(p_addresses) AS a
+    CROSS JOIN communication_channels cc
+    WHERE cc.name = 'email' AND cc.deleted_at IS NULL;
+
+    RETURN v_user_id;
+  END;
+comment: >
+  Create a person for the calling SCIM connection: a human user with the given
+  sign-in email addresses and no access. Every address must be at a domain the
+  connection governs. Access is the app's to grant, through its ScimProvider.

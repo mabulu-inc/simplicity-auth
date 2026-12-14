@@ -1,0 +1,44 @@
+table: scim_groups
+# The groups a SCIM connection's IdP pushes. Stored because the protocol
+# requires the IdP to read back what it wrote; a group grants nothing by
+# itself. The app's ScimProvider decides what membership is worth, and the
+# app's admins read these to set that up. Not nested.
+mixins: [audit, soft_delete]
+grants:
+  - to: app_rls
+    privileges: [SELECT, INSERT, UPDATE]
+columns:
+  - name: scim_group_id
+    type: bigserial
+    primary_key: true
+  - name: scim_connection_id
+    type: bigint
+    nullable: false
+    references:
+      table: scim_connections
+      column: scim_connection_id
+  - name: display_name
+    type: text
+    nullable: false
+  - name: external_id
+    type: text
+indexes:
+  # displayName is case-insensitive in RFC 7643's Group schema.
+  - columns: [scim_connection_id, { expression: lower(display_name) }]
+    unique: true
+    where: 'deleted_at IS NULL'
+    name: scim_groups_display_name_key
+rls: true
+policies:
+  - name: scim_groups_principal
+    for: ALL
+    to: app_rls
+    permissive: true
+    using: scim_groups.scim_connection_id = auth_scim_actor_connection()
+    check: scim_groups.scim_connection_id = auth_scim_actor_connection()
+  # Follows the connection, so the tenant's admins can say what each group is worth.
+  - name: scim_groups_read
+    for: SELECT
+    to: app_rls
+    permissive: true
+    using: EXISTS (SELECT 1 FROM scim_connections c WHERE c.scim_connection_id = scim_groups.scim_connection_id)

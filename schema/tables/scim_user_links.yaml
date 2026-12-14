@@ -1,0 +1,65 @@
+table: scim_user_links
+# Which SCIM connection manages a person, the IdP's own key for them, and the
+# SCIM attributes it last sent (read back exactly as sent, so the IdP sees no
+# difference to re-send). A person is managed by at most one connection: from
+# the first write that connection makes to them until it sends DELETE or is
+# removed. A link whose connection is no longer live manages nobody.
+#
+# While a person is managed, their name, active state and addresses at the
+# connection's governed domains belong to the IdP: the guard triggers on users
+# and user_communication_methods refuse anyone else's change to them. The app
+# reads this table to show those fields as read-only.
+mixins: [audit, soft_delete]
+# Grants. Links are created only by auth_scim_claim_user (SECURITY DEFINER),
+# which enforces "at most one connection"; the connection updates and ends its
+# own links under RLS.
+grants:
+  - to: app_rls
+    privileges: [SELECT, UPDATE]
+columns:
+  - name: scim_user_link_id
+    type: bigserial
+    primary_key: true
+  - name: scim_connection_id
+    type: bigint
+    nullable: false
+    references:
+      table: scim_connections
+      column: scim_connection_id
+  - name: user_id
+    type: bigint
+    nullable: false
+    references:
+      table: users
+      column: user_id
+  # The IdP's key for the person, scoped to this connection (RFC 7643 §3.1).
+  - name: external_id
+    type: text
+  # userName, name, displayName and emails as the IdP last sent them.
+  - name: attributes
+    type: jsonb
+    nullable: false
+    default: "'{}'::jsonb"
+indexes:
+  - columns: [user_id]
+    unique: true
+    where: 'deleted_at IS NULL'
+    name: scim_user_links_user_key
+  - columns: [scim_connection_id, external_id]
+    where: 'deleted_at IS NULL'
+    name: scim_user_links_external_id_idx
+rls: true
+policies:
+  # Follows the connection: the tenant's security and settings admins see who
+  # is managed and by what; a principal sees its own people.
+  - name: scim_user_links_read
+    for: SELECT
+    to: app_rls
+    permissive: true
+    using: EXISTS (SELECT 1 FROM scim_connections c WHERE c.scim_connection_id = scim_user_links.scim_connection_id)
+  - name: scim_user_links_principal
+    for: UPDATE
+    to: app_rls
+    permissive: true
+    using: scim_user_links.scim_connection_id = auth_scim_actor_connection()
+    check: scim_user_links.scim_connection_id = auth_scim_actor_connection()

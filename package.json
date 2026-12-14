@@ -41,6 +41,11 @@
       "types": "./dist/http/index.d.ts",
       "import": "./dist/http/index.js",
       "default": "./dist/http/index.js"
+    },
+    "./scim": {
+      "types": "./dist/scim/index.d.ts",
+      "import": "./dist/scim/index.js",
+      "default": "./dist/scim/index.js"
     }
   },
   "files": [

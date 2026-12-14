@@ -1,0 +1,24 @@
+name: auth_scim_managing_connection
+language: plpgsql
+volatility: stable
+parallel: restricted
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: bigint
+args:
+  - name: p_user_id
+    type: bigint
+body: |
+  BEGIN
+    RETURN (
+      SELECT l.scim_connection_id
+      FROM scim_user_links l
+      WHERE l.user_id = p_user_id
+        AND l.deleted_at IS NULL
+        AND auth_scim_connection_tenant(l.scim_connection_id) IS NOT NULL
+    );
+  END;
+comment: >
+  The live SCIM connection that manages a person, or NULL. A link whose
+  connection (or its auth domain) is gone manages nobody.

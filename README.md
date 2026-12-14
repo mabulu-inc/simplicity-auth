@@ -375,6 +375,30 @@ DELIVERY_UNAVAILABLE` with `Retry-After`, for every identifier alike (see
 
 Full reference: **[HTTP transport](https://mabulu-inc.github.io/simplicity-auth/http/transport/)**.
 
+## SCIM provisioning — `@smplcty/auth/scim`
+
+A tenant's identity provider can create, update and deactivate its people, and
+push its groups, over SCIM 2.0. Deactivating someone at the IdP ends their
+account **and every open session** at the next sync. The library stores groups
+but grants no access of its own: the app's provider decides what a person gets.
+
+```ts
+import { createScimHandlers, createScimConnection, issueScimToken } from '@smplcty/auth/scim';
+
+const scim = createScimHandlers({ pool, basePath: '/scim/v2', provider });
+app.all('/scim/v2/*', rateLimitByIp, (c) => scim.handle(c.req.raw).then((r) => r ?? c.notFound()));
+
+// From a security admin's screen:
+const connectionId = await createScimConnection(client, authDomainId);
+const { token } = await issueScimToken(client, connectionId); // shown once
+```
+
+Each connection acts as its own service user holding `security` in its tenant,
+so exclude `kind = 'service'` from screens that list a tenant's users or role
+grants.
+
+Full reference: **[SCIM provisioning](https://mabulu-inc.github.io/simplicity-auth/provisioning/scim/)**.
+
 ## Developer OTP — for devs whose phones can't receive SMS
 
 Twilio's Verify service doesn't deliver SMS to every carrier reliably (especially overseas, certain pre-paid carriers, and some VoIP numbers). Real-world projects need a way for developers to sign in even when SMS delivery is broken.

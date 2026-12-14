@@ -1,0 +1,32 @@
+name: auth_scim_actor_manages
+language: plpgsql
+volatility: stable
+parallel: restricted
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: boolean
+args:
+  - name: p_user_id
+    type: bigint
+body: |
+  BEGIN
+    RETURN (
+      SELECT EXISTS (
+        SELECT 1
+        FROM scim_connections c
+        JOIN scim_user_links l
+          ON l.scim_connection_id = c.scim_connection_id
+         AND l.user_id = p_user_id
+         AND l.deleted_at IS NULL
+        WHERE c.principal_user_id = current_user_id()
+          AND c.deleted_at IS NULL
+          AND auth_scim_connection_tenant(c.scim_connection_id) IS NOT NULL
+      )
+    );
+  END;
+comment: >
+  True when the current actor is the principal of the live SCIM connection
+  that manages p_user_id. Lets the users and communication-method policies
+  admit a managed person who has no role left in the tenant. For any actor
+  that is not a principal it is one indexed probe that finds nothing.

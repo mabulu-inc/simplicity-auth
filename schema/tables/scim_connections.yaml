@@ -1,0 +1,63 @@
+table: scim_connections
+# SCIM 2.0 provisioning (@smplcty/auth/scim): a tenant's identity provider
+# keeps the tenant's people current through one of these. A connection belongs
+# to one auth domain (the IdP the same people sign in through), and at most one
+# live connection exists per auth domain, so "managed by" names one provider.
+#
+# Each connection acts as its own service principal (principal_user_id, a
+# kind='service' user holding `security` in the auth domain's tenant). SCIM
+# requests run on the RLS pool as that principal, so the tenant boundary is
+# enforced by the same policies that bound a security admin, and every write
+# is attributed to the connection that made it.
+#
+# Created and removed only through auth_scim_create_connection /
+# auth_scim_remove_connection (SECURITY DEFINER), which create and retire the
+# principal with it. A connection is live while it, its auth domain and its
+# principal are all live.
+mixins: [audit, soft_delete]
+grants:
+  - to: app_rls
+    privileges: [SELECT]
+columns:
+  - name: scim_connection_id
+    type: bigserial
+    primary_key: true
+  - name: auth_domain_id
+    type: bigint
+    nullable: false
+    references:
+      table: auth_domains
+      column: auth_domain_id
+  - name: principal_user_id
+    type: bigint
+    nullable: false
+    references:
+      table: users
+      column: user_id
+indexes:
+  - columns: [auth_domain_id]
+    unique: true
+    where: 'deleted_at IS NULL'
+    name: scim_connections_auth_domain_key
+  # auth_scim_actor_connection() looks the caller up by principal on every
+  # SCIM write and in the users / communication-method policies.
+  - columns: [principal_user_id]
+    unique: true
+    where: 'deleted_at IS NULL'
+    name: scim_connections_principal_key
+# RLS. A tenant's security and settings admins see its connections (only a
+# security admin creates, removes or issues tokens for one, through the
+# functions and scim_tokens' policy); a principal sees its own. The links and
+# groups tables follow this one: whoever sees a connection sees its people and
+# groups.
+rls: true
+policies:
+  - name: scim_connections_read
+    for: SELECT
+    to: app_rls
+    permissive: true
+    using: |-
+      scim_connections.principal_user_id = current_user_id()
+      OR EXISTS (SELECT 1 FROM auth_domains ad
+                 WHERE ad.auth_domain_id = scim_connections.auth_domain_id
+                   AND (auth_has_role('security', ad.tenant_id) OR auth_has_role('settings', ad.tenant_id)))

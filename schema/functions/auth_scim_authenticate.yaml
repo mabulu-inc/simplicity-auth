@@ -1,0 +1,42 @@
+name: auth_scim_authenticate
+language: plpgsql
+volatility: volatile
+security: definer
+set:
+  search_path: pg_catalog, public, pg_temp
+returns: TABLE(scim_connection_id bigint, principal_user_id bigint, tenant_id bigint, auth_domain_id bigint)
+args:
+  - name: p_token_hash
+    type: text
+body: |
+  DECLARE
+    r record;
+  BEGIN
+    SELECT t.scim_token_id, t.last_used_at, c.scim_connection_id, c.principal_user_id,
+           ad.tenant_id, ad.auth_domain_id
+      INTO r
+    FROM scim_tokens t
+    JOIN scim_connections c ON c.scim_connection_id = t.scim_connection_id AND c.deleted_at IS NULL
+    JOIN auth_domains ad ON ad.auth_domain_id = c.auth_domain_id AND ad.deleted_at IS NULL
+    JOIN users p ON p.user_id = c.principal_user_id AND p.deleted_at IS NULL
+    WHERE t.token_hash = p_token_hash
+      AND t.deleted_at IS NULL;
+    IF NOT FOUND THEN
+      RETURN;
+    END IF;
+
+    -- At most once a minute, so a full sync's reads stay reads. The write is
+    -- attributed to the connection's own principal.
+    IF r.last_used_at IS NULL OR r.last_used_at < now() - interval '1 minute' THEN
+      PERFORM set_config('app.actor_id', r.principal_user_id::text, true);
+      UPDATE scim_tokens SET last_used_at = now() WHERE scim_tokens.scim_token_id = r.scim_token_id;
+    END IF;
+
+    RETURN QUERY SELECT r.scim_connection_id, r.principal_user_id, r.tenant_id, r.auth_domain_id;
+  END;
+comment: >
+  Resolve a SCIM bearer token's SHA-256 hash to its live connection, its
+  principal, tenant and auth domain, and record that it was used. Returns no
+  row for an unknown, revoked or orphaned token. The only reader of
+  scim_tokens.token_hash. May set app.actor_id for the rest of the
+  transaction, so call it in a transaction of its own.

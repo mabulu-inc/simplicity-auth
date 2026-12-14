@@ -1,0 +1,40 @@
+table: scim_group_members
+# A SCIM group's members: people the connection can see. A removed member is
+# soft-deleted, so the history of who was in a group survives.
+mixins: [audit, soft_delete]
+grants:
+  - to: app_rls
+    privileges: [SELECT, INSERT, UPDATE]
+columns:
+  - name: scim_group_member_id
+    type: bigserial
+    primary_key: true
+  - name: scim_group_id
+    type: bigint
+    nullable: false
+    references:
+      table: scim_groups
+      column: scim_group_id
+  - name: user_id
+    type: bigint
+    nullable: false
+    references:
+      table: users
+      column: user_id
+indexes:
+  - columns: [scim_group_id, user_id]
+    unique: true
+    where: 'deleted_at IS NULL'
+    name: scim_group_members_group_user_key
+  - columns: [user_id]
+    where: 'deleted_at IS NULL'
+    name: scim_group_members_user_idx
+rls: true
+policies:
+  # Follows the group: whoever may see or write the group may see or write its members.
+  - name: scim_group_members_follow_group
+    for: ALL
+    to: app_rls
+    permissive: true
+    using: EXISTS (SELECT 1 FROM scim_groups g WHERE g.scim_group_id = scim_group_members.scim_group_id)
+    check: EXISTS (SELECT 1 FROM scim_groups g WHERE g.scim_group_id = scim_group_members.scim_group_id AND g.scim_connection_id = auth_scim_actor_connection())

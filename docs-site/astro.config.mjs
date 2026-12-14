@@ -65,6 +65,10 @@ export default defineConfig({
           items: [{ label: 'Drop-in handlers', slug: 'http/transport' }],
         },
         {
+          label: 'Provisioning',
+          items: [{ label: 'SCIM', slug: 'provisioning/scim' }],
+        },
+        {
           label: 'Schema',
           items: [{ label: 'Required database schema', slug: 'schema/overview' }],
         },
