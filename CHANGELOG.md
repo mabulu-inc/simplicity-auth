@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Maintenance release with **no behavior changes**. `@smplcty/schema-std` now has a minimum of 0.2.1, and development tooling is updated to current versions, clearing its `glob` and `minimatch` advisories (development dependencies that never reached consumers).
+
 ## [12.8.2] - 2026-12-14
 
 ### Fixed
