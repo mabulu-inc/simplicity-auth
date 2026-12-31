@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [12.8.3] - 2026-12-30
+
 ### Changed
 
 - Maintenance release with **no behavior changes**. `@smplcty/schema-std` now has a minimum of 0.2.1, and development tooling is updated to current versions, clearing its `glob` and `minimatch` advisories (development dependencies that never reached consumers).
@@ -948,7 +950,8 @@ Baseline release. Notes for this and earlier versions are on the
 [GitHub releases page](https://github.com/mabulu-inc/simplicity-auth/releases);
 the Keep a Changelog history starts from the next release.
 
-[Unreleased]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.8.2...HEAD
+[Unreleased]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.8.3...HEAD
+[12.8.3]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.8.2...v12.8.3
 [12.8.2]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.8.1...v12.8.2
 [12.8.1]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.8.0...v12.8.1
 [12.8.0]: https://github.com/mabulu-inc/simplicity-auth/compare/v12.7.1...v12.8.0
